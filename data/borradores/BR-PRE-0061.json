@@ -1,0 +1,37 @@
+{
+  "borrador_id": "BR-PRE-0061-20261217",
+  "concepto": {
+    "clave": "PRE-0061",
+    "descripcion": "Cancel compuesto por un panel fijo y una hoja corrediza fabricados en vidrio templado claro de 9 mm (puede ajustarse a 8 mm según especificación del proyecto). Herrajes de acero inoxidable pulido tipo sliding door, con riel superior expuesto, rodamientos de alta resistencia y sistema de freno suave. Incluye jaladera tubular de acero inoxidable, topes y accesorios necesarios para su instalación. Montado y sellado con silicón neutro transparente. Altura total 1.80 m y ancho total 1.50 m (panel fijo 0.80 m y puerta corrediza 0.70 m).",
+    "unidad": "PZA",
+    "paquete": "ACABADOS",
+    "nivel_1": "ACABADOS",
+    "nivel_2": null,
+    "nivel_3": null,
+    "nivel_4": null,
+    "aplicacion": "general",
+    "procedencia": "importado"
+  },
+  "pu_actual": 7075.0,
+  "origen_precio": "manual",
+  "origen": "concepto_sin_apu",
+  "estado": "en_revision",
+  "creado_en": "2026-12-17T15:48:31Z",
+  "plantilla_usada": null,
+  "desglose_propuesto": [],
+  "totales_estimados": {
+    "materiales": 0,
+    "mano_obra": 0,
+    "equipos": 0,
+    "auxiliares": 0,
+    "servicios": 0,
+    "otros": 0,
+    "costo_directo": 0,
+    "pu_estimado": null
+  },
+  "feedback": {
+    "revisado_en": "2026-12-17T15:48:35Z",
+    "fallos": [],
+    "aprobado": true
+  }
+}

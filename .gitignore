@@ -1,0 +1,41 @@
+# Variables de entorno (contienen secretos)
+.env
+.secrets/
+
+# Bases de datos locales y de laboratorio
+*.db
+*.db-shm
+*.db-wal
+canonico_lab.db
+laboratorio_apu.db
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+
+# Streamlit / caché
+.streamlit/
+
+# Excel / exports temporales
+*.xlsx
+*.csv
+
+# Historial del CLI
+data/.historial_cli
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
