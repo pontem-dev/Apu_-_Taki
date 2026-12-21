@@ -217,35 +217,49 @@ class HerramientasApu:
             }
 
         import sqlite3
-        from src.apu_repository import LABORATORIO_DB
+        from src.apu_repository import conectar_canonico_ro
 
-        con = sqlite3.connect(str(LABORATORIO_DB))
-        con.row_factory = sqlite3.Row
+        filas: list[dict] = []
+        con = None
         try:
+            con = conectar_canonico_ro()
+            # Intentar consultar rendimiento_referencia en canonico_lab.db
             if args.tabla == "rendimiento_referencia":
+                # Verificar si la tabla existe en canonico_lab.db
                 cur = con.execute(
-                    """
-                    SELECT * FROM rendimiento_referencia
-                    WHERE concepto_norm LIKE ? OR concepto_raw LIKE ?
-                    LIMIT 10
-                    """,
-                    (f"%{args.consulta}%", f"%{args.consulta}%"),
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='rendimiento_referencia'"
                 )
-            else:  # consumo_perfil_acero
-                sql = """
-                    SELECT * FROM consumo_perfil_acero
-                    WHERE perfil_norm LIKE ? OR perfil_raw LIKE ?
-                """
-                params: list[Any] = [f"%{args.consulta}%", f"%{args.consulta}%"]
-                if args.familia_perfil:
-                    sql += " AND familia_perfil = ?"
-                    params.append(args.familia_perfil)
-                sql += " LIMIT 10"
-                cur = con.execute(sql, params)
-
-            filas = [dict(r) for r in cur.fetchall()]
+                if cur.fetchone():
+                    cur = con.execute(
+                        """
+                        SELECT * FROM rendimiento_referencia
+                        WHERE concepto_norm LIKE ? OR concepto_raw LIKE ?
+                        LIMIT 10
+                        """,
+                        (f"%{args.consulta}%", f"%{args.consulta}%"),
+                    )
+                    filas = [dict(r) for r in cur.fetchall()]
+            elif args.tabla == "consumo_perfil_acero":
+                cur = con.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='consumo_perfil_acero'"
+                )
+                if cur.fetchone():
+                    sql = """
+                        SELECT * FROM consumo_perfil_acero
+                        WHERE perfil_norm LIKE ? OR perfil_raw LIKE ?
+                    """
+                    params: list[Any] = [f"%{args.consulta}%", f"%{args.consulta}%"]
+                    if args.familia_perfil:
+                        sql += " AND familia_perfil = ?"
+                        params.append(args.familia_perfil)
+                    sql += " LIMIT 10"
+                    cur = con.execute(sql, params)
+                    filas = [dict(r) for r in cur.fetchall()]
+        except Exception:
+            filas = []
         finally:
-            con.close()
+            if con:
+                con.close()
 
         self.contador_tecnicas += 1
         self.contador_total += 1
