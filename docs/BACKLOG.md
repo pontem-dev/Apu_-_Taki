@@ -156,6 +156,52 @@
 
 ---
 
+## 4. Hallazgos transversales desde auditoría Control Obras
+
+Items tomados de la auditoría de integridad del proyecto Control Obras (Supabase PostgreSQL) que aplican por analogía al laboratorio APU (SQLite local).
+
+### 4.1 Bitácora de auditoría (H-05)
+
+| # | Prioridad | Archivo | Problema |
+|---|-----------|---------|----------|
+| A-01 | 🟡 | `apu_builder.py`, `llm_bitacora` | No se registra el prompt completo enviado al LLM ni la respuesta cruda. `llm_bitacora` guarda args/resumen pero no el texto original del prompt. Sin esto no se puede reconstruir qué se le pidió al modelo ni auditar alucinaciones |
+| A-02 | 🟡 | `apu_repository.py`, `apu_correccion` | No hay una bitácora de eventos general del laboratorio (solo `llm_bitacora` para tools). No hay registro de cuándo se aprobó, rechazó o promovió un borrador fuera de los campos de `apu_borrador`. Se pierde trazabilidad de acciones |
+
+**Solución (A-01):** Agregar columnas `prompt_enviado TEXT` y `respuesta_cruda TEXT` a `llm_bitacora` (o una nueva tabla `llm_log_completo`). Registrar el prompt exacto y la respuesta del LLM en cada iteración del bucle de function calling.
+
+**Solución (A-02):** Crear una tabla `evento_bitacora` (o reutilizar `llm_bitacora`) para registrar acciones del humano: aprobación, rechazo, promoción, revisión, importación Excel.
+
+### 4.2 Restricciones CHECK en SQLite (H-06)
+
+| # | Prioridad | Archivo | Problema |
+|---|-----------|---------|----------|
+| A-03 | 🟡 | `esquema_laboratorio_apu.sql` | `apu_lineas` no tiene CHECK en SQLite que garantice `cantidad > 0` cuando `modo_cantidad='cantidad'` (se valida en Pydantic pero no en la BD). Si alguien escribe directamente en laboratorio_apu.db, puede violar la regla |
+| A-04 | 🟡 | `esquema_laboratorio_apu.sql` | `apu_lineas` no tiene CHECK que garantice `rendimiento > 0` cuando `modo_cantidad='rendimiento'`. Misma situación |
+| A-05 | 🟢 | `esquema_laboratorio_apu.sql` | `apu_borrador` no tiene CHECK en `fecha_vigencia_desde <= fecha_vigencia_hasta` (equivalente al H-06 de fechas cronológicas en Control Obras). Sin embargo, `laboratorio_apu.db` no es la fuente de verdad de producción, solo operativa |
+
+**Solución (A-03, A-04):** Agregar CHECK compuestos en `apu_lineas` de `laboratorio_apu.db` (si existiera esa tabla en el laboratorio — actualmente no, solo existe en `costos_canonico.db`). El laboratorio no duplica `apu_lineas`; la validación se hace en Pydantic + guardrails. Bajo riesgo.
+
+### 4.3 Trazabilidad de cambios en importes (H-05 aplicado a APU)
+
+| # | Prioridad | Archivo | Problema |
+|---|-----------|---------|----------|
+| A-06 | 🟢 | `apu_correccion` | `apu_correccion` ya registra deltas IA vs humano, pero no captura el "valor anterior" en caso de múltiples correcciones sobre el mismo componente. Si un componente se corrige dos veces, solo se conserva la última corrección, no el histórico completo |
+
+**Solución (A-06):** Al registrar una corrección nueva para un componente ya corregido, mover el delta anterior a un campo `historico_json` en lugar de sobrescribir.
+
+---
+
+## 5. Orden de prioridad consolidado
+
+| Prioridad | Items | Orden recomendado |
+|-----------|-------|-------------------|
+| 🔴 Crítico | 7 (1.3, 1.4, 1.5) | Promoción > Bitácora > consultar_referencia |
+| 🟡 Alto | 9 (1.7, 1.8, 1.9, A-01, A-02, A-03, A-04) | Auditoría LLM > Anti-outliers > RAG similitud > CHECKs |
+| 🟢 Medio | 19 (CLI, Excel, coherencia, imports) | Diff > Comandos > Excel > Imports |
+| ⚪ Bajo | 6 (Cosméticos) | Cuando sobre tiempo |
+
+---
+
 ## 3. Bugs menores y limpieza
 
 ### 3.1 Diff real no implementado (CLI + hooks)
@@ -225,12 +271,13 @@
 |-----------|----------|----------|
 | ✅ Corregido | 10 | Function calling, fuga precios, LIKE flexible, proveedor_llm, presupuesto |
 | 🔴 Crítico | 7 | Promoción no segura (9 items), bitácora duplicada, consultar_referencia_tecnica revienta |
-| 🟡 Alto | 6 | RAG similitud, anti-outliers, aprobar sin validación, coherencia promoción |
-| 🟢 Medio | 15 | Comandos CLI faltantes, imports/código muerto, coherencia guardrails, Excel, diff |
+| 🟡 Alto | 9 | RAG similitud, anti-outliers, aprobar sin validación, auditoría LLM, CHECKs SQL |
+| 🟢 Medio | 19 | Comandos CLI faltantes, imports/código muerto, coherencia guardrails, Excel, diff |
 | ⚪ Bajo | 6 | Cosméticos, tipografías, banner |
 
-**Total pendientes: ~34 items**
+**Total pendientes: ~41 items**
 
 ---
 
+*Hallazgos transversales incorporados desde auditoría Control Obras (Supabase PostgreSQL) aplicables por analogía al laboratorio APU.*
 *Documento generado para el laboratorio PU_LAB · C:\Pontem_dev\PU_LAB\docs\BACKLOG.md · Actualizado: 21/12/2026*
