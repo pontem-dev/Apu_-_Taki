@@ -515,9 +515,10 @@ def main() -> None:
                     concepto = " ".join(argumento.split()[1:]).strip() or argumento
 
                 # Si el último token suena a unidad suelta, la separa
+                # (4.24: solo si quedan al menos 2 palabras de concepto, para no romper "muro m2")
                 unidades_sueltas = {"m2","m3","ml","kg","pza","pzs","un","und","unds","ton","lt","hr","jor","dia","día"}
                 partes = argumento.split()
-                if len(partes) > 1 and partes[-1].lower().strip('".,') in unidades_sueltas:
+                if len(partes) > 2 and partes[-1].lower().strip('".,') in unidades_sueltas:
                     unidad = partes[-1].lower().strip('".,')
                     concepto = " ".join(partes[:-1]).strip()
 

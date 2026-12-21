@@ -224,8 +224,8 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 |-----------|-------|-------------------|
 | 🔴 Crítico | 0 pendientes (1.3, 1.4, 1.5 ✅) | — |
 | 🟡 Alto | 0 pendientes ✅ | — |
-| 🟢 Medio | ~2 (modelos sin uso) | Limpieza final |
-| ⚪ Bajo | 1 (cosmético) | 4.24 |
+| 🟢 Medio | 0 | — |
+| ⚪ Bajo | 0 | — |
 
 ---
 
@@ -270,15 +270,15 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 | 4.9 | `apu_cli.py` | ✅ `conectar_laboratorio`, `ahora_iso` eliminados |
 | 4.85 | `apu_cli.py` | ✅ `Live`, `Columns`, `Text` eliminados |
 | 4.86 | `apu_cli.py` | ✅ `os` eliminado |
-| 4.87 | `apu_builder.py` | `re` |
+| 4.87 | `apu_builder.py` | ✅ `re` sí se usa (limpieza de ```json y regex) — no era import muerto |
 | 4.89 | `apu_guardrails.py` | ✅ `ComponenteAPU` eliminado |
 | 4.91 | `apu_hooks.py` | ✅ `ComandoSLASH` eliminado |
 | 4.92 | `apu_hooks.py` | ✅ `crear_borrador_db`, `ahora_iso` eliminados |
 | 4.93 | `apu_repository.py` | ✅ `LlmBitacoraDB`, `ApuCorreccionDB`, `InsumoPendienteDB` eliminados |
 | 4.95 | `apu_excel.py` | ✅ `Optional` eliminado |
-| 4.82 | `apu_models.py` | `LlmBitacoraDB`, `ApuCorreccionDB`, `InsumoPendienteDB` |
-| 4.83 | `apu_models.py` | `ComandoSLASH` |
-| 4.84 | `apu_models.py` | `CalidadDato`, `FamiliaPerfil`, `ProcesoAcero` |
+| 4.82 | `apu_models.py` | ✅ `LlmBitacoraDB`, `ApuCorreccionDB`, `InsumoPendienteDB` eliminados |
+| 4.83 | `apu_models.py` | ✅ `ComandoSLASH` eliminado |
+| 4.84 | `apu_models.py` | ✅ `CalidadDato`, `ProcesoAcero` eliminados (`FamiliaPerfil` sí se usa) |
 
 ### 3.6 Cosméticos
 
@@ -288,7 +288,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 | 4.23 | `apu_cli.py` | ✅ Regex de clave acepta 2+ dígitos (`CUAD-01`) |
 | 4.27 | `apu_cli.py` | ✅ Banner menciona `/ayuda` |
 | 4.53 | `apu_models.py` | ✅ `borrador_codigo` incluido en payload |
-| 4.24 | `apu_cli.py` | Separación de unidad por último token (frágil: "muro m2" se rompe) |
+| 4.24 | `apu_cli.py` | ✅ Solo separa unidad si quedan ≥2 palabras de concepto (`muro m2` no se rompe) |
 
 ---
 
@@ -296,13 +296,13 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 64 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos, anti-outliers, aprobar con validación, RAG similitud, CHECKs, comandos CLI, /diff real, Excel, coherencia guardrails, bugs latentes, UX |
+| ✅ Corregido | 68 | Todo el backlog crítico, alto y medio corregido |
 | 🔴 Crítico | 0 | — |
-| 🟡 Alto | 0 | — (todos los altos corregidos) |
-| 🟢 Medio | ~2 | Modelos/clases sin uso restantes |
-| ⚪ Bajo | 1 | Separación de unidad por último token (4.24) |
+| 🟡 Alto | 0 | — |
+| 🟢 Medio | 0 | — |
+| ⚪ Bajo | 0 | — |
 
-**Total pendientes: ~3 items**
+**Total pendientes: 0 items**
 
 ---
 

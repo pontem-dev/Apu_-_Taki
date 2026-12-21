@@ -50,9 +50,7 @@ EventoBitacora = Literal[
     "llm_response",
     "promotion",
 ]
-CalidadDato = Literal["ok", "errata_corregida", "ambiguo", "revisar"]
 FamiliaPerfil = Literal["ANGULO", "CANAL", "IE", "IR"]
-ProcesoAcero = Literal["OXICORTE", "SOLDADURA"]
 
 
 # ---------------------------------------------------------------------------
@@ -186,59 +184,6 @@ class ApuBorradorDB(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Modelo de bitácora (llm_bitacora)
-# ---------------------------------------------------------------------------
-
-class LlmBitacoraDB(BaseModel):
-    id: Optional[int] = None
-    sesion_id: str
-    borrador_id: Optional[int] = None
-    paso: int
-    evento: EventoBitacora
-    nombre_tool: Optional[str] = None
-    args_json: Optional[str] = None
-    resultado_json: Optional[str] = None
-    creado_en: Optional[str] = None
-
-
-# ---------------------------------------------------------------------------
-# Modelo de corrección humana (apu_correccion)
-# ---------------------------------------------------------------------------
-
-class ApuCorreccionDB(BaseModel):
-    id: Optional[int] = None
-    borrador_id: int
-    campo_o_componente: str
-    valor_ia_json: Optional[str] = None
-    valor_humano_json: Optional[str] = None
-    tipo_delta: TipoDelta
-    comentario: Optional[str] = None
-    revisado_por: Optional[str] = None
-    creado_en: Optional[str] = None
-    actualizado_en: Optional[str] = None
-
-
-# ---------------------------------------------------------------------------
-# Modelo de insumo pendiente (insumo_pendiente)
-# ---------------------------------------------------------------------------
-
-class InsumoPendienteDB(BaseModel):
-    id_temporal: str
-    sesion_id: str
-    borrador_id: Optional[int] = None
-    tipo: TipoComponente
-    descripcion: str
-    unidad: str
-    justificacion: Optional[str] = None
-    clave_oficial_asignada: Optional[str] = None
-    estado: Literal["pendiente", "aprobado", "fusionado", "descartado"] = (
-        "pendiente"
-    )
-    creado_en: Optional[str] = None
-    actualizado_en: Optional[str] = None
-
-
-# ---------------------------------------------------------------------------
 # Contrato de herramientas (funciones del LLM)
 # ---------------------------------------------------------------------------
 
@@ -259,15 +204,3 @@ class ConsultarReferenciaTecnicaArgs(BaseModel):
     tabla: Literal["rendimiento_referencia", "consumo_perfil_acero"]
     consulta: str = Field(min_length=2)
     familia_perfil: Optional[FamiliaPerfil] = None
-
-
-# ---------------------------------------------------------------------------
-# Comando slash del CLI (para parseo interno)
-# ---------------------------------------------------------------------------
-
-class ComandoSLASH(BaseModel):
-    comando: Literal[
-        "apu", "tako", "buscar", "ref", "matriz", "diff",
-        "exportar", "importar", "aprobar", "promover", "salir",
-    ]
-    argumento: Optional[str] = None
