@@ -1,11 +1,13 @@
 """
 src/apu_builder.py
 ==================
-Orquestador del agente Apu (v2.1.0).
+Orquestador del agente Apu (v2.1.1).
 
-Une RAG (canonico_lab.db solo lectura + laboratorio_apu.db escritura),
-herramientas, guardrails, hooks y persistencia. No toca precios ni
-modifica la base canónica directamente.
+Implementa function calling real: el LLM puede invocar buscar_insumo,
+proponer_insumo_nuevo y consultar_referencia_tecnica mediante tool_calls
+en un bucle de hasta LIMITE_TOTAL_HERRAMIENTAS llamadas.
+
+No toca precios ni modifica la base canónica directamente.
 """
 
 from __future__ import annotations
@@ -22,7 +24,6 @@ from src.apu_models import (
     BuscarInsumoArgs,
     ProponerInsumoNuevoArgs,
     ConsultarReferenciaTecnicaArgs,
-    ComandoSLASH,
 )
 from src.apu_repository import (
     conectar_laboratorio,
@@ -31,7 +32,6 @@ from src.apu_repository import (
     actualizar_estado_borrador,
     listar_borradores,
     buscar_concepto,
-    buscar_conceptos_sin_apu,
     ahora_iso,
     LAB_DIR,
 )
@@ -44,8 +44,92 @@ def ahora_iso_builder() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+# ---------------------------------------------------------------------------
+# Esquema de tools en formato OpenAI
+# ---------------------------------------------------------------------------
+
+TOOLS_SCHEMA = [
+    {
+        "type": "function",
+        "function": {
+            "name": "buscar_insumo",
+            "description": "Busca insumos, cuadrillas o equipos en el catálogo de costos por palabras clave. Devuelve claves y descripciones, NUNCA precios.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "texto": {
+                        "type": "string",
+                        "description": "Palabras clave en español, ej. 'concreto 250' o 'cuadrilla albañil'",
+                    },
+                    "tipo_opcional": {
+                        "type": "string",
+                        "enum": ["material", "mano_obra", "equipo", "herramienta", "auxiliar"],
+                        "description": "Filtro opcional por tipo de insumo",
+                    },
+                    "unidad_opcional": {
+                        "type": "string",
+                        "description": "Filtro opcional por unidad (m2, kg, pza, jor, hr)",
+                    },
+                },
+                "required": ["texto"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "proponer_insumo_nuevo",
+            "description": "Registra un insumo faltante que no existe en el catálogo. Devuelve un id_temporal.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "descripcion": {
+                        "type": "string",
+                        "description": "Descripción del insumo faltante",
+                    },
+                    "unidad": {
+                        "type": "string",
+                        "description": "Unidad del insumo (m2, kg, pza, jor, hr)",
+                    },
+                    "tipo": {
+                        "type": "string",
+                        "enum": ["material", "mano_obra", "equipo", "herramienta", "auxiliar"],
+                    },
+                    "justificacion": {
+                        "type": "string",
+                        "description": "Por qué crees que este insumo debería existir",
+                    },
+                },
+                "required": ["descripcion", "unidad", "tipo"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "consultar_referencia_tecnica",
+            "description": "Consulta rendimientos tabulados, recetas, pesos de perfiles o consumos de oxicorte/soldadura.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tabla": {
+                        "type": "string",
+                        "enum": ["rendimiento_referencia", "consumo_perfil_acero"],
+                    },
+                    "consulta": {
+                        "type": "string",
+                        "description": "Palabras clave para buscar en la tabla técnica",
+                    },
+                },
+                "required": ["tabla", "consulta"],
+            },
+        },
+    },
+]
+
+
 class ApuBuilder:
-    """Orquesta la generación de un borrador de APU."""
+    """Orquesta la generación de un borrador de APU con function calling."""
 
     def __init__(self, modelo: str, base_url: str, api_key: str, sesion_id: Optional[str] = None):
         self.modelo = modelo
@@ -68,48 +152,30 @@ class ApuBuilder:
         clave_concepto: Optional[str] = None,
         base_similar_id: Optional[str] = None,
     ) -> dict[str, Any]:
-        """Genera un borrador de APU siguiendo el ciclo completo."""
-        # Pre-flight
+        """Genera un borrador de APU con function calling."""
         self.hooks.pre_flight(concepto, unidad, alcance, clave_concepto)
-
-        # Inicializar herramientas
         self.tools = HerramientasApu(sesion_id=self.sesion_id)
 
-        # RAG: buscar concepto en canonico si hay clave
-        contexto_catalogo: dict[str, Any] = {"insumos": [], "cuadrillas": [], "equipos": []}
-        concepto_info: Optional[dict] = None
+        # Obtener info del concepto y APU similar (sin precios)
         apu_similar: Optional[dict] = None
-
         if clave_concepto:
             concepto_info = buscar_concepto(clave_concepto)
             if concepto_info:
-                # Buscar insumos relacionados con la descripción del concepto
-                descripcion = concepto_info.get("descripcion", "")
-                nivel_1 = concepto_info.get("nivel_1", "")
-                # Aquí iría la lógica de RAG más completa; por ahora usamos las herramientas del LLM
                 apu_similar = _buscar_apu_similar_en_canonico(clave_concepto)
 
-        # Construir prompt para el LLM (llama al endpoint por API key)
+        # Construir prompt inicial (SIN contexto_catalogo: el LLM lo obtendrá por tools)
+        system_prompt = _cargar_system_prompt_apu()
         user_prompt = self._construir_user_prompt(
             concepto=concepto,
             unidad=unidad,
             alcance=alcance,
             clave_concepto=clave_concepto,
-            contexto_catalogo=contexto_catalogo,
             apu_similar=apu_similar,
             base_similar_id=base_similar_id,
         )
 
-        system_prompt = _cargar_system_prompt_apu()
-
-        # Llamar al LLM por API
-        datos_llm, error = _llamar_llm(
-            base_url=self.base_url,
-            api_key=self.api_key,
-            modelo=self.modelo,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-        )
+        # Bucle de function calling
+        datos_llm, error = self._llamar_con_tools(system_prompt, user_prompt)
 
         if error:
             raise RuntimeError(f"Error del LLM: {error}")
@@ -135,12 +201,9 @@ class ApuBuilder:
                 "Guardrails bloquearon el borrador: " + "; ".join(post["bloqueos"])
             )
 
-        # Ajustar confianza global si es necesario
-        confianza_global = min(
-            borrador.confianza_global, validacion["confianza_max_permitida"]
-        )
+        confianza_global = min(borrador.confianza_global, validacion["confianza_max_permitida"])
 
-        # Persistir en laboratorio_apu.db
+        # Persistir
         payload_json = borrador.model_dump_json(ensure_ascii=False, indent=2)
         borrador_codigo = f"BR-{uuid.uuid4().hex[:8]}"
 
@@ -161,18 +224,12 @@ class ApuBuilder:
         self.tools.borrador_id = borrador_db.id
         self.hooks.borrador_id = borrador_db.id
 
-        # Guardar espejo JSON en data/borradores/
         archivo_espejo = _guardar_espejo_json(
-            borrador_codigo=borrador_codigo,
-            datos=borrador.model_dump(),
+            borrador_codigo=borrador_codigo, datos=borrador.model_dump()
         )
         actualizar_estado_borrador(
-            codigo=borrador_codigo,
-            estado="borrador_ia",
-            revisado_por=None,
-            aprobado_por=None,
+            codigo=borrador_codigo, estado="borrador_ia", revisado_por=None, aprobado_por=None
         )
-        # Actualizar archivo_espejo en la BD
         _actualizar_archivo_espejo(borrador_codigo, archivo_espejo)
 
         return {
@@ -191,7 +248,124 @@ class ApuBuilder:
         }
 
     # ------------------------------------------------------------------
-    # Construir prompt de usuario para el LLM
+    # Bucle de function calling
+    # ------------------------------------------------------------------
+    def _llamar_con_tools(self, system_prompt: str, user_prompt: str) -> tuple[Optional[dict], Optional[str]]:
+        """Bucle de llamadas al LLM con tools. Retorna (json_final, error)."""
+        import requests
+
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+
+        max_iteraciones = 12  # safety: no más de 12 rounds
+        for iteracion in range(max_iteraciones):
+            # Verificar presupuesto antes de llamar
+            if self.tools and self.tools.contador_total >= 8:
+                # Forzar al LLM a responder sin tools
+                messages.append({
+                    "role": "system",
+                    "content": "Has alcanzado el límite de herramientas. Debés responder AHORA con el JSON final sin usar herramientas."
+                })
+                tools_enviar = []
+            else:
+                tools_enviar = TOOLS_SCHEMA
+
+            headers = {
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "model": self.modelo,
+                "temperature": 0.1,
+                "max_tokens": 4096,
+                "messages": messages,
+            }
+            if tools_enviar:
+                payload["tools"] = tools_enviar
+
+            try:
+                r = requests.post(
+                    f"{self.base_url.rstrip('/')}/chat/completions",
+                    headers=headers,
+                    json=payload,
+                    timeout=120,
+                )
+            except Exception as e:
+                return None, f"Error de conexión (iter {iteracion}): {e}"
+
+            if r.status_code != 200:
+                return None, f"HTTP {r.status_code} (iter {iteracion}): {r.text[:300]}"
+
+            data = r.json()
+            choice = data["choices"][0]
+            mensaje = choice["message"]
+
+            # Verificar si hay tool_calls
+            if mensaje.get("tool_calls"):
+                # Registrar la llamada a tool
+                for tc in mensaje["tool_calls"]:
+                    nombre_funcion = tc["function"]["name"]
+                    try:
+                        args = json.loads(tc["function"]["arguments"])
+                    except json.JSONDecodeError:
+                        args = {}
+
+                    # Ejecutar la tool correspondiente
+                    if nombre_funcion == "buscar_insumo":
+                        resultado = self.tools.buscar_insumo(BuscarInsumoArgs(**args))
+                    elif nombre_funcion == "proponer_insumo_nuevo":
+                        resultado = self.tools.proponer_insumo_nuevo(ProponerInsumoNuevoArgs(**args))
+                    elif nombre_funcion == "consultar_referencia_tecnica":
+                        resultado = self.tools.consultar_referencia_tecnica(ConsultarReferenciaTecnicaArgs(**args))
+                    else:
+                        resultado = {"ok": False, "error": f"Tool desconocida: {nombre_funcion}"}
+
+                    # Añadir assistant (con tool_calls) y tool (resultado) a messages
+                    messages.append({
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [tc],
+                    })
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": tc["id"],
+                        "content": json.dumps(resultado, ensure_ascii=False),
+                    })
+
+                    # Aviso al usuario en terminal
+                    print(f"  ⚙ {nombre_funcion}({tc['function']['arguments']})")
+
+                continue  # siguiente iteración del bucle
+
+            # Sin tool_calls: intentar extraer JSON
+            content = mensaje.get("content") or ""
+            if not content.strip() and mensaje.get("reasoning_content"):
+                content = mensaje["reasoning_content"]
+
+            content_limpio = re.sub(r"^```(?:json)?", "", content.strip(), flags=re.IGNORECASE).strip()
+            content_limpio = re.sub(r"```$", "", content_limpio).strip()
+
+            try:
+                return json.loads(content_limpio), None
+            except json.JSONDecodeError:
+                pass
+
+            json_extraido = _extraer_json_de_texto(content_limpio)
+            if json_extraido:
+                return json.loads(json_extraido), None
+
+            # No tiene tool_calls ni JSON válido: forzar siguiente iteración
+            messages.append({
+                "role": "user",
+                "content": "Tu respuesta no contiene JSON válido. Debes responder ÚNICAMENTE con JSON que cumpla el contrato."
+            })
+
+        return None, "El LLM no devolvió JSON válido después de iteraciones."
+
+    # ------------------------------------------------------------------
+    # Construir prompt de usuario
     # ------------------------------------------------------------------
     def _construir_user_prompt(
         self,
@@ -199,7 +373,6 @@ class ApuBuilder:
         unidad: str,
         alcance: str,
         clave_concepto: Optional[str],
-        contexto_catalogo: dict,
         apu_similar: Optional[dict],
         base_similar_id: Optional[str],
     ) -> str:
@@ -210,37 +383,29 @@ class ApuBuilder:
                 "clave": clave_concepto,
                 "alcance": alcance,
             },
-            "referencias_catalogo": contexto_catalogo,
             "apu_similar": apu_similar,
             "base_similar_id": base_similar_id,
-            "instruccion": "Genera un borrador de APU siguiendo el contrato JSON v2.1.0.",
+            "instruccion": "Genera un borrador de APU siguiendo el contrato JSON. Usa las herramientas disponibles para buscar insumos en el catálogo antes de proponer componentes.",
         }
         return json.dumps(contexto, ensure_ascii=False, indent=2)
 
     # ------------------------------------------------------------------
-    # Modo Tako (takeoffs) integrado
+    # Modo Tako
     # ------------------------------------------------------------------
     def modo_tako(self, instruccion: str) -> dict[str, Any]:
-        """Delegona a Tako para cuantificación de takeoffs."""
         system_prompt = _cargar_system_prompt_tako()
         user_prompt = json.dumps(
             {"mensaje_usuario": instruccion, "partida": "SIN_PARTIDA"},
             ensure_ascii=False,
             indent=2,
         )
-        datos, error = _llamar_llm(
-            base_url=self.base_url,
-            api_key=self.api_key,
-            modelo=self.modelo,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-        )
+        datos, error = self._llamar_con_tools(system_prompt, user_prompt)
         if error:
             raise RuntimeError(f"Error de Tako: {error}")
         return {"ok": True, "especialista": "Tako", "resultado": datos}
 
     # ------------------------------------------------------------------
-    # Validar borrador existente (guardrails sobre disco)
+    # Validar, aprobar, listar
     # ------------------------------------------------------------------
     def validar_borrador_existente(self, borrador_codigo: str) -> dict[str, Any]:
         datos = obtener_borrador_por_codigo(borrador_codigo)
@@ -248,7 +413,6 @@ class ApuBuilder:
             raise ValueError(f"Borrador no encontrado: {borrador_codigo}")
         payload = json.loads(datos["payload_json"])
         borrador = BorradorAPU(**payload)
-
         self.tools = HerramientasApu(sesion_id=self.sesion_id, borrador_id=datos["id"])
         validacion = validar_borrador(
             borrador=borrador,
@@ -264,15 +428,7 @@ class ApuBuilder:
             "confianza_global": datos["confianza_global"],
         }
 
-    # ------------------------------------------------------------------
-    # Aprobar borrador (cambia estado a aprobado)
-    # ------------------------------------------------------------------
-    def aprobar_borrador(
-        self,
-        borrador_codigo: str,
-        revisado_por: str,
-        aprobado_por: str,
-    ) -> dict[str, Any]:
+    def aprobar_borrador(self, borrador_codigo: str, revisado_por: str, aprobado_por: str) -> dict[str, Any]:
         datos = obtener_borrador_por_codigo(borrador_codigo)
         if not datos:
             raise ValueError(f"Borrador no encontrado: {borrador_codigo}")
@@ -290,9 +446,6 @@ class ApuBuilder:
             "aprobado_por": aprobado_por,
         }
 
-    # ------------------------------------------------------------------
-    # Listar borradores
-    # ------------------------------------------------------------------
     def listar_borradores(self, estado: Optional[str] = None) -> list[dict]:
         return listar_borradores(estado=estado)
 
@@ -321,10 +474,8 @@ def _cargar_system_prompt_tako() -> str:
 
 
 def _extraer_json_de_texto(texto: str) -> Optional[str]:
-    """Intenta extraer un objeto JSON de cualquier parte del texto."""
     if not texto:
         return None
-    # Buscar el primer { y el último }
     inicio = texto.find("{")
     fin = texto.rfind("}")
     if inicio == -1 or fin == -1 or fin < inicio:
@@ -335,76 +486,6 @@ def _extraer_json_de_texto(texto: str) -> Optional[str]:
         return candidato
     except json.JSONDecodeError:
         return None
-
-
-def _llamar_llm(
-    base_url: str,
-    api_key: str,
-    modelo: str,
-    system_prompt: str,
-    user_prompt: str,
-) -> tuple[Optional[dict], Optional[str]]:
-    import requests
-    import re as _re
-
-    intentos = [
-        {"temperature": 0.1, "label": "baja"},
-        {"temperature": 0.5, "label": "media"},
-        {"temperature": 0.9, "label": "alta"},
-    ]
-
-    for intento in intentos:
-        try:
-            headers = {
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            }
-            payload = {
-                "model": modelo,
-                "temperature": intento["temperature"],
-                "max_tokens": 2048,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-            }
-            r = requests.post(
-                f"{base_url.rstrip('/')}/chat/completions",
-                headers=headers,
-                json=payload,
-                timeout=120,
-            )
-            if r.status_code != 200:
-                return None, f"HTTP {r.status_code}: {r.text[:300]}"
-            data = r.json()
-            mensaje = data["choices"][0]["message"]
-            content = mensaje.get("content") or ""
-            # Algunos modelos (deepseek-reasoner, etc.) usan reasoning_content
-            if not content.strip() and mensaje.get("reasoning_content"):
-                content = mensaje["reasoning_content"]
-
-            # Limpiar cercas markdown
-            content_limpio = _re.sub(r"^```(?:json)?", "", content.strip(), flags=_re.IGNORECASE).strip()
-            content_limpio = _re.sub(r"```$", "", content_limpio).strip()
-
-            # Intentar parsear directamente
-            try:
-                return json.loads(content_limpio), None
-            except json.JSONDecodeError:
-                pass
-
-            # Intentar extraer JSON embebido en cualquier parte del texto
-            json_extraido = _extraer_json_de_texto(content_limpio)
-            if json_extraido:
-                return json.loads(json_extraido), None
-
-            # Si llegamos aquí, no hay JSON válido en este intento
-            ultimo_error = f"Intento {intento['label']}: respuesta no es JSON válido. Contenido: {content_limpio[:300]}"
-
-        except Exception as e:
-            ultimo_error = f"Intento {intento['label']}: {str(e)}"
-
-    return None, f"El modelo no devolvió JSON válido después de 3 intentos. Último error: {ultimo_error}"
 
 
 def _crear_borrador_db_desde_modelo(
@@ -441,7 +522,6 @@ def _crear_borrador_db_desde_modelo(
         actualizado_en=ahora_iso_builder(),
     )
     id_db = crear_borrador_db(bd)
-    # Obtener el objeto con el id asignado
     from src.apu_repository import obtener_borrador_por_codigo
     datos = obtener_borrador_por_codigo(borrador_codigo)
     from src.apu_models import ApuBorradorDB as M
