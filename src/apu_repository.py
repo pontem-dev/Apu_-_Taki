@@ -264,6 +264,110 @@ def buscar_apu_similar_por_concepto(clave_concepto: str) -> Optional[dict]:
         con.close()
 
 
+APUS_SIMILARES_CSV = LAB_DIR / "data" / "exports" / "apus_similares.csv"
+
+# Columnas NO financieras que sí pueden exponerse al LLM (RAG estructural)
+_COLUMNAS_RAG_SEGURAS = (
+    "nivel_1",
+    "grupo_tokens",
+    "concepto_clave",
+    "concepto_descripcion",
+    "concepto_unidad",
+    "paquete",
+    "nivel_2",
+    "apu_codigo",
+    "apu_nombre",
+    "apu_version",
+    "region",
+)
+
+
+def buscar_apus_similares(concepto: str, limite: int = 5) -> list[dict]:
+    """RAG de similitud: busca APUs análogos en data/exports/apus_similares.csv
+    por coincidencia de tokens con el concepto del usuario.
+
+    NUNCA devuelve columnas financieras (costo_directo, apu_precio_unitario,
+    materiales, mano_obra, etc.). Solo estructura e identificación."""
+    import csv
+
+    if not APUS_SIMILARES_CSV.exists():
+        return []
+    tokens_consulta = set(_construir_like_flexible(concepto or ""))
+    if not tokens_consulta:
+        return []
+
+    por_codigo: dict[str, dict] = {}
+    try:
+        with open(APUS_SIMILARES_CSV, "r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                texto = " ".join(str(row.get(c, "") or "") for c in (
+                    "concepto_descripcion", "apu_nombre", "nivel_1", "nivel_2",
+                    "grupo_tokens", "concepto_clave", "apu_codigo",
+                )).lower()
+                tokens_doc = set(re.findall(r"[a-z0-9áéíóúñ]+", texto))
+                coincidencias = len(tokens_consulta & tokens_doc)
+                if coincidencias == 0:
+                    continue
+                score = round(coincidencias / len(tokens_consulta), 3)
+                item = {k: row.get(k) for k in _COLUMNAS_RAG_SEGURAS}
+                item["score"] = score
+                codigo = item.get("apu_codigo") or ""
+                if codigo not in por_codigo or score > por_codigo[codigo]["score"]:
+                    por_codigo[codigo] = item
+    except Exception:
+        return []
+
+    resultados = sorted(por_codigo.values(), key=lambda x: x["score"], reverse=True)
+    return resultados[:limite]
+
+
+def obtener_estructura_apu_similar(clave_concepto: str, limite_lineas: int = 40) -> Optional[dict]:
+    """Devuelve la estructura (componentes SIN PRECIOS) del APU vigente de un
+    concepto en canonico_lab.db. Se usa como contexto RAG estructural."""
+    con = conectar_canonico_ro()
+    try:
+        cur = con.execute(
+            """
+            SELECT a.id, a.codigo, a.nombre, a.version, c.clave AS clave_concepto
+            FROM apus a
+            JOIN conceptos c ON c.id = a.concepto_id
+            WHERE c.clave = ? AND a.es_vigente = 1
+            ORDER BY a.version DESC
+            LIMIT 1
+            """,
+            (clave_concepto,),
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+        apu = dict(row)
+        cur = con.execute(
+            """
+            SELECT l.orden, l.descripcion, l.modo_cantidad, l.cantidad, l.rendimiento,
+                   l.unidad_rendimiento, l.factor_desperdicio,
+                   i.clave AS insumo_clave, i.descripcion AS insumo_descripcion,
+                   i.unidad AS insumo_unidad
+            FROM apu_lineas l
+            LEFT JOIN insumos i ON i.id = l.insumo_id
+            WHERE l.apu_id = ?
+            ORDER BY l.orden
+            LIMIT ?
+            """,
+            (apu["id"], limite_lineas),
+        )
+        componentes = [dict(r) for r in cur.fetchall()]
+        return {
+            "apu_codigo": apu["codigo"],
+            "apu_nombre": apu["nombre"],
+            "apu_version": apu["version"],
+            "clave_concepto": apu["clave_concepto"],
+            "componentes": componentes,
+        }
+    finally:
+        con.close()
+
+
 def obtener_referencias_analogas(clave_concepto: str) -> dict[str, dict[str, float]]:
     """Devuelve valores típicos (promedio) de cantidad/rendimiento por clave de insumo
     a partir de APUs de conceptos del mismo nivel_3 en canonico_lab.db.

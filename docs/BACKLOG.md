@@ -44,7 +44,8 @@
 | A-02 | `esquema_laboratorio_apu.sql`, `apu_repository.py` | Nueva tabla `evento_bitacora` + `registrar_evento()`. Eventos registrados en generación, aprobación, importación Excel y promoción | `05d3f44` |
 | 4.12 | `apu_guardrails.py`, `apu_repository.py`, `apu_builder.py` | Anti-outliers implementado (0.33x-3.0x) comparando cantidad/rendimiento contra análogos del mismo `nivel_3` (`obtener_referencias_analogas`). Outlier → advertencia + revisión forzada + confianza máx 0.5 | `d410682` |
 | 4.90 | `apu_guardrails.py` | Import `Optional` agregado (antes faltaba) | `d410682` |
-| 4.59/4.30 | `apu_builder.py` | `aprobar_borrador` valida payload y guardrails (`validar_borrador_existente`) antes de aprobar; rechaza borradores con bloqueos o payload inválido. `validar_borrador_existente` reconstruye claves autorizadas contra canónico y temporales de la sesión | pendiente commit |
+| 4.59/4.30 | `apu_builder.py` | `aprobar_borrador` valida payload y guardrails (`validar_borrador_existente`) antes de aprobar; rechaza borradores con bloqueos o payload inválido. `validar_borrador_existente` reconstruye claves autorizadas contra canónico y temporales de la sesión | `947b7e3` |
+| 4.33/4.34 | `apu_repository.py`, `apu_builder.py` | RAG de similitud: `buscar_apus_similares()` consume `apus_similares.csv` (solo columnas no financieras); `obtener_estructura_apu_similar()` devuelve componentes sin precios. `base_similar_id` se asigna del top RAG y se pasa en el prompt inicial | pendiente commit |
 
 ---
 
@@ -120,14 +121,14 @@
 
 ---
 
-### 1.9 RAG de similitud no implementado
+### 1.9 RAG de similitud no implementado ✅ CORREGIDO
 
 | # | Prioridad | Archivo | Problema |
 |---|-----------|---------|----------|
-| 4.33 | 🟡 | `apu_builder.py` | `base_similar_id` existe como parámetro pero nunca se usa para nada real |
-| 4.34 | 🟡 | `apu_builder.py` | `apus_similares.csv` se genera pero nadie lo consume; no hay RAG de similitud |
+| 4.33 | ✅ | `apu_builder.py` | `base_similar_id` se asigna automáticamente al `apu_codigo` del top RAG si no se proporciona, y se pasa en el prompt inicial |
+| 4.34 | ✅ | `apu_repository.py` | `buscar_apus_similares(concepto)` consume `data/exports/apus_similares.csv` por similitud de tokens (columna financiera excluida). `obtener_estructura_apu_similar(clave)` trae componentes sin precios del APU análogo |
 
-**Solución:** Cargar `apus_similares.csv` o usar `v_rendimientos_concepto` para encontrar análogos antes del LLM. Pasar APU similar en el prompt inicial.
+**Nota:** las columnas financieras del CSV (`costo_directo`, `apu_precio_unitario`, `materiales`, etc.) nunca se exponen al LLM (`_COLUMNAS_RAG_SEGURAS`).
 
 ---
 
@@ -206,7 +207,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 | Prioridad | Items | Orden recomendado |
 |-----------|-------|-------------------|
 | 🔴 Crítico | 0 pendientes (1.3, 1.4, 1.5 ✅) | — |
-| 🟡 Alto | 3 (1.9, A-03, A-04) | RAG similitud > CHECKs |
+| 🟡 Alto | 2 (A-03, A-04) | CHECKs SQL |
 | 🟢 Medio | 19 (CLI, Excel, coherencia, imports) | Diff > Comandos > Excel > Imports |
 | ⚪ Bajo | 6 (Cosméticos) | Cuando sobre tiempo |
 
@@ -279,13 +280,13 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 25 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos, anti-outliers, aprobar con validación |
+| ✅ Corregido | 26 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos, anti-outliers, aprobar con validación, RAG similitud |
 | 🔴 Crítico | 0 | — |
-| 🟡 Alto | 3 | RAG similitud, CHECKs SQL |
+| 🟡 Alto | 2 | CHECKs SQL |
 | 🟢 Medio | 19 | Comandos CLI faltantes, imports/código muerto, coherencia guardrails, Excel, diff |
 | ⚪ Bajo | 6 | Cosméticos, tipografías, banner |
 
-**Total pendientes: ~28 items**
+**Total pendientes: ~27 items**
 
 ---
 

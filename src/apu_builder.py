@@ -161,6 +161,8 @@ class ApuBuilder:
         # Obtener info del concepto y APU similar (sin precios)
         apu_similar: Optional[dict] = None
         analogos: Optional[dict] = None
+        apus_similares_rag: list[dict] = []
+        estructura_similar: Optional[dict] = None
         if clave_concepto:
             concepto_info = buscar_concepto(clave_concepto)
             if concepto_info:
@@ -170,6 +172,28 @@ class ApuBuilder:
                     analogos = obtener_referencias_analogas(clave_concepto)
                 except Exception:
                     analogos = None
+                try:
+                    from src.apu_repository import obtener_estructura_apu_similar
+                    estructura_similar = obtener_estructura_apu_similar(clave_concepto)
+                except Exception:
+                    estructura_similar = None
+
+        # RAG de similitud: buscar APUs análogos por texto (sin precios)
+        try:
+            from src.apu_repository import buscar_apus_similares, obtener_estructura_apu_similar
+            apus_similares_rag = buscar_apus_similares(concepto, limite=5)
+        except Exception:
+            apus_similares_rag = []
+        if base_similar_id is None and apus_similares_rag:
+            base_similar_id = apus_similares_rag[0].get("apu_codigo")
+        if estructura_similar is None and apus_similares_rag:
+            clave_top = apus_similares_rag[0].get("concepto_clave")
+            if clave_top:
+                try:
+                    from src.apu_repository import obtener_estructura_apu_similar
+                    estructura_similar = obtener_estructura_apu_similar(clave_top)
+                except Exception:
+                    estructura_similar = None
 
         # Construir prompt inicial (SIN contexto_catalogo: el LLM lo obtendrá por tools)
         system_prompt = _cargar_system_prompt_apu()
@@ -180,6 +204,8 @@ class ApuBuilder:
             clave_concepto=clave_concepto,
             apu_similar=apu_similar,
             base_similar_id=base_similar_id,
+            apus_similares=apus_similares_rag,
+            estructura_similar=estructura_similar,
         )
 
         # Bucle de function calling
@@ -420,6 +446,8 @@ class ApuBuilder:
         clave_concepto: Optional[str],
         apu_similar: Optional[dict],
         base_similar_id: Optional[str],
+        apus_similares: Optional[list[dict]] = None,
+        estructura_similar: Optional[dict] = None,
     ) -> str:
         contexto = {
             "concepto": {
@@ -429,8 +457,15 @@ class ApuBuilder:
                 "alcance": alcance,
             },
             "apu_similar": apu_similar,
+            "apus_similares": apus_similares or [],
+            "estructura_apu_similar": estructura_similar,
             "base_similar_id": base_similar_id,
-            "instruccion": "Genera un borrador de APU siguiendo el contrato JSON. Usa las herramientas disponibles para buscar insumos en el catálogo antes de proponer componentes.",
+            "instruccion": (
+                "Genera un borrador de APU siguiendo el contrato JSON. Usa las herramientas "
+                "disponibles para buscar insumos en el catálogo antes de proponer componentes. "
+                "Si hay 'apus_similares' o 'estructura_apu_similar', úsalos como referencia "
+                "estructural (componentes, cantidades y rendimientos típicos); nunca contienen precios."
+            ),
         }
         return json.dumps(contexto, ensure_ascii=False, indent=2)
 
