@@ -1,7 +1,7 @@
 # BACKLOG — Laboratorio APU (PU_LAB)
 
 > Fecha: 21/12/2026  
-> Último commit: `901b0b0`  
+> Último commit: `6099c87`  
 > Ramas: `main`
 
 ---
@@ -47,23 +47,35 @@
 | 4.59/4.30 | `apu_builder.py` | `aprobar_borrador` valida payload y guardrails (`validar_borrador_existente`) antes de aprobar; rechaza borradores con bloqueos o payload inválido. `validar_borrador_existente` reconstruye claves autorizadas contra canónico y temporales de la sesión | `947b7e3` |
 | 4.33/4.34 | `apu_repository.py`, `apu_builder.py` | RAG de similitud: `buscar_apus_similares()` consume `apus_similares.csv` (solo columnas no financieras); `obtener_estructura_apu_similar()` devuelve componentes sin precios. `base_similar_id` se asigna del top RAG y se pasa en el prompt inicial | `4abeaf2` |
 | A-03/A-04 | `scripts/promocionar_apu.py`, `apu_models.py` | `apu_lineas` no existe en `laboratorio_apu.db`; CHECK de `cantidad > 0` / `rendimiento > 0` aplicado en la frontera de promoción revalidando con Pydantic `BorradorAPU` antes de escribir en producción | `1863711` |
-| 4.50/4.51/4.64/4.80/4.78 | `apu_cli.py` | Nuevos comandos: `/cancelar`, `/rechazar [motivo]`, `/estado [código]`, `/nuevo`, `/validar [código]`, `/review <tipo_delta> <campo> [comentario]` | pendiente commit |
-| 4.29 | `apu_cli.py`, `apu_repository.py` | `/diff` real: lee `apu_correccion` vía `listar_correcciones()` y muestra IA vs humano | pendiente commit |
-| - | `apu_cli.py` | `/ref` ahora usa `consultar_referencia_tecnica` real (antes placeholder) | pendiente commit |
-| 4.7/4.8/4.9/4.85/4.86 | `apu_cli.py` | Imports muertos eliminados (`os`, `Live`, `Text`, `Columns`, `ComandoSLASH`, `conectar_laboratorio`, `ahora_iso`, `validar_clave_existe`) | pendiente commit |
-| 4.27 | `apu_cli.py` | Banner menciona `/ayuda` | pendiente commit |
-| 4.20/4.22/4.55 | `apu_excel.py` | Import pasa borrador a `en_revision`; exporta supuestos/alertas en Resumen y detecta cambios; detecta componentes eliminados (`rechazo_componente`) | pendiente commit |
-| 4.54 | `apu_excel.py` | Valida columnas esperadas de la hoja `Componentes` antes de importar | pendiente commit |
-| 4.43/4.44/4.45 | `apu_guardrails.py` | Bloquea borrador sin componentes; advierte si concepto/unidad no coinciden con el input; advierte si `confianza_global` excede promedio de componentes | pendiente commit |
+| 4.50/4.51/4.64/4.80/4.78 | `apu_cli.py` | Nuevos comandos: `/cancelar`, `/rechazar [motivo]`, `/estado [código]`, `/nuevo`, `/validar [código]`, `/review <tipo_delta> <campo> [comentario]` | d3fbc3c |
+| 4.29 | `apu_cli.py`, `apu_repository.py` | `/diff` real: lee `apu_correccion` vía `listar_correcciones()` y muestra IA vs humano | d3fbc3c |
+| - | `apu_cli.py` | `/ref` ahora usa `consultar_referencia_tecnica` real (antes placeholder) | d3fbc3c |
+| 4.7/4.8/4.9/4.85/4.86 | `apu_cli.py` | Imports muertos eliminados (`os`, `Live`, `Text`, `Columns`, `ComandoSLASH`, `conectar_laboratorio`, `ahora_iso`, `validar_clave_existe`) | d3fbc3c |
+| 4.27 | `apu_cli.py` | Banner menciona `/ayuda` | d3fbc3c |
+| 4.20/4.22/4.55 | `apu_excel.py` | Import pasa borrador a `en_revision`; exporta supuestos/alertas en Resumen y detecta cambios; detecta componentes eliminados (`rechazo_componente`) | f6ee2a6 |
+| 4.54 | `apu_excel.py` | Valida columnas esperadas de la hoja `Componentes` antes de importar | f6ee2a6 |
+| 4.43/4.44/4.45 | `apu_guardrails.py` | Bloquea borrador sin componentes; advierte si concepto/unidad no coinciden con el input; advierte si `confianza_global` excede promedio de componentes | f6ee2a6 |
 | 4.95/4.21 | `apu_excel.py` | Import `Optional` muerto eliminado; typo "Borrarador APU" → "Borrador APU" | `f6ee2a6` |
-| 4.16 | `apu_repository.py`, `apu_hooks.py` | `conectar_canonico_ro(ruta=None)` acepta ruta opcional; `PRODUCCION_DB` coherente y usado en `verificar_pre_promocion` | pendiente commit |
-| 4.79 | `scripts/promocionar_apu.py` | `verificar_pre_promocion` ahora se llama antes de promover (claves contra producción, estado, pendientes) | pendiente commit |
-| 4.26 | `apu_cli.py` | Docstring corregido: config se lee solo de `.secrets/.env` | pendiente commit |
-| 4.47 | `apu_builder.py` | Ya aborta inmediatamente en HTTP no-200 (no reintenta 401/403) | pendiente commit |
+| 4.16 | `apu_repository.py`, `apu_hooks.py` | `conectar_canonico_ro(ruta=None)` acepta ruta opcional; `PRODUCCION_DB` coherente y usado en `verificar_pre_promocion` | 91b0899 |
+| 4.79 | `scripts/promocionar_apu.py` | `verificar_pre_promocion` ahora se llama antes de promover (claves contra producción, estado, pendientes) | 91b0899 |
+| 4.26 | `apu_cli.py` | Docstring corregido: config se lee solo de `.secrets/.env` | 91b0899 |
+| 4.47 | `apu_builder.py` | Ya aborta inmediatamente en HTTP no-200 (no reintenta 401/403) | 91b0899 |
 | 4.48 | `apu_builder.py` | Cubierto por A-01 (prompt y respuesta cruda en llm_bitacora) | `05d3f44` |
-| 4.89/4.91/4.92/4.93 | `apu_guardrails.py`, `apu_hooks.py`, `apu_repository.py` | Imports muertos eliminados | pendiente commit |
-| 4.25/4.65 | `apu_cli.py` | Layout se reimprime solo al cambiar estado; `/apu` muestra matriz y alertas completas | pendiente commit |
-| 4.53/4.23 | `apu_models.py`, `apu_builder.py`, `apu_cli.py` | `borrador_codigo` agregado al payload; regex de clave acepta `CUAD-01` (2+ dígitos) | pendiente commit |
+| 4.89/4.91/4.92/4.93 | `apu_guardrails.py`, `apu_hooks.py`, `apu_repository.py` | Imports muertos eliminados | 91b0899 |
+| 4.25/4.65 | `apu_cli.py` | Layout se reimprime solo al cambiar estado; `/apu` muestra matriz y alertas completas | 91b0899 |
+| 4.53/4.23 | `apu_models.py`, `apu_builder.py`, `apu_cli.py` | `borrador_codigo` agregado al payload; regex de clave acepta `CUAD-01` (2+ dígitos) | 91b0899 |
+| 2.5/2.8/2.10 | `scripts/promocionar_apu.py` | Promoción corregida: `version = MAX(version)+1` por concepto (respeta `UNIQUE(concepto_id, version)`), actualiza `promovido_apu_id` y hace un solo `COMMIT` atómico producción+laboratorio. Rollback verificado | `6099c87` |
+| 2.11 | `scripts/promocionar_apu.py`, `apu_repository.py` | Borrador sin `clave_concepto` recibe clave provisional `PRE-XXXX` sin colisiones (considera canónico, borradores del laboratorio y producción). Al promover, inserta el concepto nuevo si no existe | `6099c87` |
+| 2.12 | `scripts/promocionar_apu.py`, `apu_repository.py` | Componentes porcentuales exigen clave oficial al promover (`apu_lineas.insumo_id NOT NULL`); `buscar_insumo` con tipo `herramienta` localiza `HERR-MENOR` (tipo `servicio`) | `6099c87` |
+| AP-21 | `apu_hooks.py`, `scripts/promocionar_apu.py`, `apu_cli.py` | Advertencia si el concepto ya tiene `precio_unitario_publicado` activo; se devuelve en el resultado de promoción y se muestra en `/promover` | `6099c87` |
+| 4.96 | `apu_repository.py`, `apu_tools.py`, `apu_builder.py` | `insumo_pendiente` se asocia al borrador al persistirlo (`asociar_insumos_pendientes_sesion`); `id_temporal` único por sesión aunque se generen varios borradores (`generar_id_temporal_pendiente`) | `6099c87` |
+| 4.97 | `apu_repository.py`, `apu_cli.py` | Nuevos comandos `/pendientes [código]` y `/resolver <id_temporal> <clave>` (incluye reasignación). `validar_claves_borrador` bloquea `id_temporal` sin resolver antes de promover | `6099c87` |
+| 4.98 | `apu_excel.py` | Import Excel normaliza tipos, actualiza el `payload_json` del borrador con la revisión humana y compara defaults sin generar deltas espurios | `6099c87` |
+| 4.99 | `apu_builder.py`, `apu_tools.py`, `docs/prompt_apu.md` | DeepSeek: reenvía `reasoning_content` en el mensaje `assistant` con `tool_calls` y agrupa todos los `tool_calls`; claves de la estructura RAG autorizadas; prompt con presupuesto de 8 tools y guía para `HERR-MENOR`/`proponer_insumo_nuevo` | `6099c87` |
+| 4.100 | `apu_cli.py`, `apu_repository.py` | Salida UTF-8 en Windows (evita `UnicodeEncodeError` en cp1252), `/promover` muestra advertencias y se agregan helpers de pendientes | `6099c87` |
+| 4.101 | `tests/test_lab_offline.py` | Suite offline (7 pruebas) de promoción (versión, rollback, concepto provisional, porcentual, precio publicado), pendientes, Excel y A-06 | `6099c87` |
+| A-06 | `apu_repository.py` | `apu_correccion` es append-only: cada corrección inserta una fila nueva con su fecha, sin sobrescribir; `listar_correcciones` devuelve el historial completo ordenado. Cubierto por prueba en `tests/test_lab_offline.py` | `6099c87` |
+| 4.76/4.77 | `apu_hooks.py` | Hooks muertos `before_tool`/`after_tool`/`ejecutar_promocion` eliminados: las tools ya registran `tool_call`/`tool_result` internamente y la promoción real vive en `scripts/promocionar_apu.py` | `6099c87` |
 
 ---
 
@@ -84,7 +96,7 @@
 | 4.57 | ✅ | `scripts/promocionar_apu.py` | Validación contra la BD de producción, no contra el clon |
 | 2.7 | ✅ | `scripts/promocionar_apu.py` | `region`/`moneda` configurables |
 
-**Commit:** `65967b6`. Pendiente de prueba real contra `costos_canonico.db` (no ejecutada aún).
+**Commit:** `65967b6` (mecanismo base) y `6099c87` (versionado, atomicidad, clave provisional, porcentual y advertencia de precio publicado). Probado en copias temporales de `costos_canonico.db`; la primera promoción real controlada queda pendiente de confirmación explícita del usuario.
 
 ---
 
@@ -113,8 +125,8 @@
 
 | # | Prioridad | Archivo | Problema |
 |---|-----------|---------|----------|
-| 4.76/4.77 | ✅ | `apu_hooks.py`, `apu_tools.py` | **Corregido en `423a383`**: el bucle de tool_calls enforcea el presupuesto directamente (tras 8 tools, fuerza JSON final sin tools). Los hooks `before_tool`/`after_tool` siguen sin llamarse pero están redundantes. |
-| - | 🟢 | `apu_hooks.py` | Decidir si eliminar `before_tool`/`after_tool` por código muerto o mantenerlos para futura expansión |
+| 4.76/4.77 | ✅ | `apu_hooks.py`, `apu_tools.py` | **Corregido en `423a383`**: el bucle de tool_calls enforcea el presupuesto directamente (tras 8 tools, fuerza JSON final sin tools). |
+| - | ✅ | `apu_hooks.py` | **Resuelto en `6099c87`**: eliminados `before_tool`, `after_tool` y `ejecutar_promocion` por código muerto; las tools registran `tool_call`/`tool_result` internamente y la promoción real está en `scripts/promocionar_apu.py`. |
 
 ---
 
@@ -212,9 +224,9 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | # | Prioridad | Archivo | Problema |
 |---|-----------|---------|----------|
-| A-06 | 🟢 | `apu_correccion` | `apu_correccion` ya registra deltas IA vs humano, pero no captura el "valor anterior" en caso de múltiples correcciones sobre el mismo componente. Si un componente se corrige dos veces, solo se conserva la última corrección, no el histórico completo |
+| A-06 | ✅ | `apu_correccion` | **Resuelto en `6099c87`**: `registrar_correccion()` es append-only (inserta una fila nueva por cada evento, con `creado_en` y `revisado_por`), nunca sobrescribe. `listar_correcciones()` devuelve todo el historial ordenado; validado en `tests/test_lab_offline.py` |
 
-**Solución (A-06):** Al registrar una corrección nueva para un componente ya corregido, mover el delta anterior a un campo `historico_json` en lugar de sobrescribir.
+**Nota (A-06):** no se requiere `historico_json` porque el historial completo ya vive como filas sucesivas en `apu_correccion`.
 
 ---
 
@@ -296,7 +308,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 68 | Todo el backlog crítico, alto y medio corregido |
+| ✅ Corregido | 80 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06 y hooks muertos |
 | 🔴 Crítico | 0 | — |
 | 🟡 Alto | 0 | — |
 | 🟢 Medio | 0 | — |
