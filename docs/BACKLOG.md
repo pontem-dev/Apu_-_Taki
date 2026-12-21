@@ -42,8 +42,9 @@
 | 4.75 | `apu_tools.py` | `consultar_referencia_tecnica` consulta `canonico_lab.db` (RO), verifica existencia de tabla y devuelve vacío en vez de reventar | `901b0b0` |
 | A-01 | `esquema_laboratorio_apu.sql`, `apu_repository.py`, `apu_builder.py` | Columnas `prompt_enviado`/`respuesta_cruda` en `llm_bitacora` (con migración idempotente v2.3.0). El bucle de function calling registra prompt exacto y respuesta cruda en cada iteración | `05d3f44` |
 | A-02 | `esquema_laboratorio_apu.sql`, `apu_repository.py` | Nueva tabla `evento_bitacora` + `registrar_evento()`. Eventos registrados en generación, aprobación, importación Excel y promoción | `05d3f44` |
-| 4.12 | `apu_guardrails.py`, `apu_repository.py`, `apu_builder.py` | Anti-outliers implementado (0.33x-3.0x) comparando cantidad/rendimiento contra análogos del mismo `nivel_3` (`obtener_referencias_analogas`). Outlier → advertencia + revisión forzada + confianza máx 0.5 | pendiente commit |
-| 4.90 | `apu_guardrails.py` | Import `Optional` agregado (antes faltaba) | pendiente commit |
+| 4.12 | `apu_guardrails.py`, `apu_repository.py`, `apu_builder.py` | Anti-outliers implementado (0.33x-3.0x) comparando cantidad/rendimiento contra análogos del mismo `nivel_3` (`obtener_referencias_analogas`). Outlier → advertencia + revisión forzada + confianza máx 0.5 | `d410682` |
+| 4.90 | `apu_guardrails.py` | Import `Optional` agregado (antes faltaba) | `d410682` |
+| 4.59/4.30 | `apu_builder.py` | `aprobar_borrador` valida payload y guardrails (`validar_borrador_existente`) antes de aprobar; rechaza borradores con bloqueos o payload inválido. `validar_borrador_existente` reconstruye claves autorizadas contra canónico y temporales de la sesión | pendiente commit |
 
 ---
 
@@ -108,14 +109,14 @@
 
 ---
 
-### 1.8 Promoción no verifica coherencia
+### 1.8 Promoción no verifica coherencia ✅ CORREGIDO
 
 | # | Prioridad | Archivo | Problema |
 |---|-----------|---------|----------|
-| 4.59 | 🟡 | `apu_builder.py` | `aprobar_borrador` no llama `validar_borrador_existente`. Se puede aprobar un borrador con bloqueos |
-| 4.30 | 🟡 | `apu_cli.py` | `/aprobar` no verifica que el borrador tenga `payload_json` válido ni que haya pasado guardrails |
+| 4.59 | ✅ | `apu_builder.py` | `aprobar_borrador` llama `validar_borrador_existente` y rechaza si hay bloqueos o payload inválido |
+| 4.30 | ✅ | `apu_builder.py` | `/aprobar` (vía `aprobar_borrador`) verifica `payload_json` válido y que haya pasado guardrails |
 
-**Solución:** Llamar `validar_borrador_existente` antes de aprobar. Verificar que no haya bloqueos.
+**Extra:** `validar_borrador_existente` reconstruye `claves_autorizadas` verificando claves contra `canonico_lab.db` y `temporales_sesion` desde `insumo_pendiente` de la sesión (antes pasaba sets vacíos y bloqueaba todo).
 
 ---
 
@@ -205,7 +206,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 | Prioridad | Items | Orden recomendado |
 |-----------|-------|-------------------|
 | 🔴 Crítico | 0 pendientes (1.3, 1.4, 1.5 ✅) | — |
-| 🟡 Alto | 4 (1.8, 1.9, A-03, A-04) | Aprobar con validación > RAG similitud > CHECKs |
+| 🟡 Alto | 3 (1.9, A-03, A-04) | RAG similitud > CHECKs |
 | 🟢 Medio | 19 (CLI, Excel, coherencia, imports) | Diff > Comandos > Excel > Imports |
 | ⚪ Bajo | 6 (Cosméticos) | Cuando sobre tiempo |
 
@@ -278,13 +279,13 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 24 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos, anti-outliers |
+| ✅ Corregido | 25 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos, anti-outliers, aprobar con validación |
 | 🔴 Crítico | 0 | — |
-| 🟡 Alto | 4 | RAG similitud, aprobar sin validación, CHECKs SQL |
+| 🟡 Alto | 3 | RAG similitud, CHECKs SQL |
 | 🟢 Medio | 19 | Comandos CLI faltantes, imports/código muerto, coherencia guardrails, Excel, diff |
 | ⚪ Bajo | 6 | Cosméticos, tipografías, banner |
 
-**Total pendientes: ~29 items**
+**Total pendientes: ~28 items**
 
 ---
 

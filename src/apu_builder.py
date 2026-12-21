@@ -459,6 +459,36 @@ class ApuBuilder:
         payload = json.loads(datos["payload_json"])
         borrador = BorradorAPU(**payload)
         self.tools = HerramientasApu(sesion_id=self.sesion_id, borrador_id=datos["id"])
+
+        # Reconstruir claves autorizadas verificando que existan en canonico
+        claves_ok: set[str] = set()
+        temporales_ok: set[str] = set()
+        try:
+            from src.apu_repository import conectar_canonico_ro, resolver_insumo_id
+            con_can = conectar_canonico_ro()
+            try:
+                for comp in borrador.componentes:
+                    if comp.clave and resolver_insumo_id(con_can, comp.clave, comp.tipo):
+                        claves_ok.add(comp.clave)
+            finally:
+                con_can.close()
+        except Exception:
+            claves_ok = {c.clave for c in borrador.componentes if c.clave}
+        try:
+            sesion_borrador = datos.get("sesion_id")
+            if sesion_borrador:
+                con_lab = conectar_laboratorio()
+                try:
+                    filas = con_lab.execute(
+                        "SELECT id_temporal FROM insumo_pendiente WHERE sesion_id = ?",
+                        (sesion_borrador,),
+                    ).fetchall()
+                    temporales_ok = {r["id_temporal"] for r in filas}
+                finally:
+                    con_lab.close()
+        except Exception:
+            temporales_ok = {c.id_temporal for c in borrador.componentes if c.id_temporal}
+
         analogos = None
         clave_concepto = datos.get("clave_concepto")
         if clave_concepto:
@@ -469,8 +499,8 @@ class ApuBuilder:
                 analogos = None
         validacion = validar_borrador(
             borrador=borrador,
-            claves_autorizadas=self.tools.claves_autorizadas,
-            temporales_sesion=self.tools.temporales_sesion,
+            claves_autorizadas=claves_ok,
+            temporales_sesion=temporales_ok,
             costos_analogos=analogos,
         )
         return {
@@ -486,6 +516,22 @@ class ApuBuilder:
         datos = obtener_borrador_por_codigo(borrador_codigo)
         if not datos:
             raise ValueError(f"Borrador no encontrado: {borrador_codigo}")
+
+        # 4.59 / 4.30: validar payload y guardrails antes de aprobar
+        if not datos.get("payload_json"):
+            raise ValueError("El borrador no tiene payload JSON; no se puede aprobar.")
+        try:
+            validacion = self.validar_borrador_existente(borrador_codigo)
+        except Exception as e:
+            raise ValueError(f"El payload del borrador es inválido: {e}")
+        if validacion["bloqueos"]:
+            raise ValueError(
+                "No se puede aprobar un borrador con bloqueos: "
+                + "; ".join(validacion["bloqueos"])
+            )
+        if not validacion["valido"]:
+            raise ValueError("No se puede aprobar un borrador que no pasó los guardrails.")
+
         actualizar_estado_borrador(
             codigo=borrador_codigo,
             estado="aprobado",
@@ -499,7 +545,11 @@ class ApuBuilder:
                 borrador_id=datos.get("id"),
                 borrador_codigo=borrador_codigo,
                 sesion_id=self.sesion_id,
-                detalle={"revisado_por": revisado_por, "aprobado_por": aprobado_por},
+                detalle={
+                    "revisado_por": revisado_por,
+                    "aprobado_por": aprobado_por,
+                    "advertencias": validacion["advertencias"],
+                },
             )
         except Exception:
             pass
