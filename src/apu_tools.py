@@ -38,17 +38,12 @@ class HerramientasApu:
     def __init__(self, sesion_id: str, borrador_id: Optional[int] = None):
         self.sesion_id = sesion_id
         self.borrador_id = borrador_id
-        self.paso = 0
         self.contador_total = 0
         self.contador_propuestas = 0
         self.contador_tecnicas = 0
         self.claves_autorizadas: set[str] = set()
         self.temporales_sesion: set[str] = set()
         self.busquedas_realizadas: set[str] = set()
-
-    def _siguiente_paso(self) -> int:
-        self.paso += 1
-        return self.paso
 
     def _registrar(
         self,
@@ -60,7 +55,7 @@ class HerramientasApu:
         registrar_bitacora(
             sesion_id=self.sesion_id,
             borrador_id=self.borrador_id,
-            paso=self._siguiente_paso(),
+            paso=None,  # usa contador global, no local
             evento=evento,
             nombre_tool=nombre_tool,
             args_json=json.dumps(args, ensure_ascii=False) if args else None,
