@@ -3,8 +3,8 @@ src/apu_tools.py
 ================
 Herramientas del agente Apu (v2.1.0).
 
-Todas las llamadas a herramientas se registran en `llm_bitacora` y
-respetan el presupuesto de herramientas definido en la especificación.
+Todas las llamadas a herramientas se registran en `llm_bitacora` a través
+de la función unificada de apu_repository. NUNCA se devuelven precios al LLM.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from src.apu_repository import (
     buscar_insumos_catalogo,
     buscar_cuadrillas,
     buscar_equipos,
+    filtrar_por_texto,
     registrar_bitacora,
     registrar_insumo_pendiente,
 )
@@ -83,7 +84,7 @@ class HerramientasApu:
 
         resultados: list[dict] = []
 
-        # Buscar insumos generales
+        # Buscar insumos generales (SIN precios)
         insumos = buscar_insumos_catalogo(
             texto=args.texto,
             tipo_opcional=args.tipo_opcional,
@@ -98,51 +99,50 @@ class HerramientasApu:
                     "unidad": ins["unidad"],
                     "familia": ins.get("familia"),
                     "subfamilia": ins.get("subfamilia"),
-                    "precio_referencia": ins.get("precio"),
                     "fuente": "canonico_lab.db",
                 }
             )
             self.claves_autorizadas.add(ins["clave"])
 
-        # Si se busca mano de obra, agregar cuadrillas
+        # Si se busca mano de obra, agregar cuadrillas (filtrado en Python, sin límite SQL prematuro)
         if args.tipo_opcional in (None, "mano_obra"):
-            cuadrillas = buscar_cuadrillas()
-            for c in cuadrillas:
-                if args.texto.lower() in (
-                    c["cuadrilla_nombre"] or ""
-                ).lower() or args.texto.lower() in (c["cuadrilla_clave"] or "").lower():
-                    resultados.append(
-                        {
-                            "clave": c["cuadrilla_clave"],
-                            "descripcion": c["cuadrilla_nombre"],
-                            "tipo": "mano_obra",
-                            "unidad": "jor",
-                            "familia": "cuadrilla",
-                            "subfamilia": None,
-                            "precio_referencia": None,
-                            "fuente": "canonico_lab.db",
-                        }
-                    )
-                    self.claves_autorizadas.add(c["cuadrilla_clave"])
+            cuadrillas = buscar_cuadrillas(limite=1000)
+            cuad_filtradas = filtrar_por_texto(
+                cuadrillas, args.texto, ["cuadrilla_nombre", "cuadrilla_clave"]
+            )
+            for c in cuad_filtradas:
+                resultados.append(
+                    {
+                        "clave": c["cuadrilla_clave"],
+                        "descripcion": c["cuadrilla_nombre"],
+                        "tipo": "mano_obra",
+                        "unidad": "jor",
+                        "familia": "cuadrilla",
+                        "subfamilia": None,
+                        "fuente": "canonico_lab.db",
+                    }
+                )
+                self.claves_autorizadas.add(c["cuadrilla_clave"])
 
-        # Si se busca equipo, agregar equipos
+        # Si se busca equipo, agregar equipos (filtrado en Python)
         if args.tipo_opcional in (None, "equipo"):
-            equipos = buscar_equipos()
-            for e in equipos:
-                if args.texto.lower() in (e["equipo_nombre"] or "").lower() or args.texto.lower() in (e["equipo_clave"] or "").lower():
-                    resultados.append(
-                        {
-                            "clave": e["equipo_clave"],
-                            "descripcion": e["equipo_nombre"],
-                            "tipo": "equipo",
-                            "unidad": "hr",
-                            "familia": "equipo",
-                            "subfamilia": None,
-                            "precio_referencia": None,
-                            "fuente": "canonico_lab.db",
-                        }
-                    )
-                    self.claves_autorizadas.add(e["equipo_clave"])
+            equipos = buscar_equipos(limite=1000)
+            eqs_filtrados = filtrar_por_texto(
+                equipos, args.texto, ["equipo_nombre", "equipo_clave"]
+            )
+            for e in eqs_filtrados:
+                resultados.append(
+                    {
+                        "clave": e["equipo_clave"],
+                        "descripcion": e["equipo_nombre"],
+                        "tipo": "equipo",
+                        "unidad": "hr",
+                        "familia": "equipo",
+                        "subfamilia": None,
+                        "fuente": "canonico_lab.db",
+                    }
+                )
+                self.claves_autorizadas.add(e["equipo_clave"])
 
         self.contador_total += 1
         self._registrar(

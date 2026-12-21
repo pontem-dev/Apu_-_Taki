@@ -320,6 +320,23 @@ def _cargar_system_prompt_tako() -> str:
     return "Eres Tako, especialista en takeoffs. Responde solo JSON válido."
 
 
+def _extraer_json_de_texto(texto: str) -> Optional[str]:
+    """Intenta extraer un objeto JSON de cualquier parte del texto."""
+    if not texto:
+        return None
+    # Buscar el primer { y el último }
+    inicio = texto.find("{")
+    fin = texto.rfind("}")
+    if inicio == -1 or fin == -1 or fin < inicio:
+        return None
+    candidato = texto[inicio : fin + 1]
+    try:
+        json.loads(candidato)
+        return candidato
+    except json.JSONDecodeError:
+        return None
+
+
 def _llamar_llm(
     base_url: str,
     api_key: str,
@@ -328,36 +345,66 @@ def _llamar_llm(
     user_prompt: str,
 ) -> tuple[Optional[dict], Optional[str]]:
     import requests
-    try:
-        headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "model": modelo,
-            "temperature": 0,
-            "max_tokens": 2048,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "response_format": {"type": "json_object"},
-        }
-        r = requests.post(
-            f"{base_url.rstrip('/')}/chat/completions",
-            headers=headers,
-            json=payload,
-            timeout=120,
-        )
-        if r.status_code != 200:
-            return None, f"HTTP {r.status_code}: {r.text[:200]}"
-        data = r.json()
-        content = data["choices"][0]["message"]["content"]
-        content = re.sub(r"^```(?:json)?", "", content.strip(), flags=re.IGNORECASE).strip()
-        content = re.sub(r"```$", "", content).strip()
-        return json.loads(content), None
-    except Exception as e:
-        return None, str(e)
+    import re as _re
+
+    intentos = [
+        {"temperature": 0.1, "label": "baja"},
+        {"temperature": 0.5, "label": "media"},
+        {"temperature": 0.9, "label": "alta"},
+    ]
+
+    for intento in intentos:
+        try:
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "model": modelo,
+                "temperature": intento["temperature"],
+                "max_tokens": 2048,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            }
+            r = requests.post(
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers=headers,
+                json=payload,
+                timeout=120,
+            )
+            if r.status_code != 200:
+                return None, f"HTTP {r.status_code}: {r.text[:300]}"
+            data = r.json()
+            mensaje = data["choices"][0]["message"]
+            content = mensaje.get("content") or ""
+            # Algunos modelos (deepseek-reasoner, etc.) usan reasoning_content
+            if not content.strip() and mensaje.get("reasoning_content"):
+                content = mensaje["reasoning_content"]
+
+            # Limpiar cercas markdown
+            content_limpio = _re.sub(r"^```(?:json)?", "", content.strip(), flags=_re.IGNORECASE).strip()
+            content_limpio = _re.sub(r"```$", "", content_limpio).strip()
+
+            # Intentar parsear directamente
+            try:
+                return json.loads(content_limpio), None
+            except json.JSONDecodeError:
+                pass
+
+            # Intentar extraer JSON embebido en cualquier parte del texto
+            json_extraido = _extraer_json_de_texto(content_limpio)
+            if json_extraido:
+                return json.loads(json_extraido), None
+
+            # Si llegamos aquí, no hay JSON válido en este intento
+            ultimo_error = f"Intento {intento['label']}: respuesta no es JSON válido. Contenido: {content_limpio[:300]}"
+
+        except Exception as e:
+            ultimo_error = f"Intento {intento['label']}: {str(e)}"
+
+    return None, f"El modelo no devolvió JSON válido después de 3 intentos. Último error: {ultimo_error}"
 
 
 def _crear_borrador_db_desde_modelo(

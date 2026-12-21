@@ -2,94 +2,26 @@
 -- sql/esquema_laboratorio_apu.sql
 -- Esquema SQLite de la base de trabajo del laboratorio APU (laboratorio_apu.db)
 -- Proyecto: PONTEM — Laboratorio de Análisis de Precios Unitarios (PU_LAB)
--- Versión: 2.1.0 | Fecha: 20/12/2026
+-- Versión: 2.2.0 | Fecha: 20/12/2026
 -- ============================================================================
 
 PRAGMA foreign_keys = ON;
 
 -- ----------------------------------------------------------------------------
--- 1. Referencias generales de rendimientos (tablas técnicas del laboratorio)
--- Origen principal: 500015088-Tablas-de-rendimiento.pdf
+-- Las tablas técnicas (rendimiento_referencia, consumo_perfil_acero, etc.)
+-- ya viven en costos_canonico.db v1.8. Aquí solo las 4 tablas operativas
+-- del ciclo de vida del laboratorio.
 -- ----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS rendimiento_referencia (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    fuente_doc TEXT NOT NULL,
-    pagina INTEGER,
-    partida TEXT,
-    concepto_raw TEXT NOT NULL,
-    concepto_norm TEXT NOT NULL,
-    unidad_salida TEXT NOT NULL,
-    rendimiento_valor REAL
-        CHECK (rendimiento_valor IS NULL OR rendimiento_valor > 0),
-    unidad_tiempo TEXT,
-    rendimiento_indirecto REAL,
-    cuadrilla_raw TEXT,
-    cuadrilla_clave_fk TEXT,
-    calidad_dato TEXT NOT NULL DEFAULT 'revisar'
-        CHECK (calidad_dato IN ('ok', 'errata_corregida', 'ambiguo', 'revisar')),
-    nota_ingesta TEXT,
-    CHECK (rendimiento_valor IS NULL OR unidad_tiempo IS NOT NULL)
-);
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_rend_ref_registro
-ON rendimiento_referencia (
-    fuente_doc,
-    COALESCE(pagina, -1),
-    concepto_raw,
-    COALESCE(cuadrilla_raw, '')
-);
-
-CREATE INDEX IF NOT EXISTS idx_rend_ref_norm
-ON rendimiento_referencia (concepto_norm, unidad_salida);
-
--- ----------------------------------------------------------------------------
--- 2. Consumos paramétricos de perfiles de acero
--- Origen principal: 498246247-CONSUMOS-OXIGENO-ACETILENO-PERFILES-ESTRUCTURALES1.pdf
--- ----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS consumo_perfil_acero (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    fuente_doc TEXT NOT NULL,
-    pagina INTEGER,
-    familia_perfil TEXT NOT NULL
-        CHECK (familia_perfil IN ('ANGULO', 'CANAL', 'IE', 'IR')),
-    perfil_raw TEXT NOT NULL,
-    perfil_norm TEXT NOT NULL,
-    peso_kg_ml REAL,
-    tw_in REAL,
-    tp_in REAL,
-    proceso TEXT NOT NULL
-        CHECK (proceso IN ('OXICORTE', 'SOLDADURA')),
-    longitud_in REAL,
-    unidad_base TEXT,
-    oxigeno_m3 REAL,
-    acetileno_kg REAL,
-    electrodo_6010_1_8_kg REAL,
-    electrodo_7018_5_32_kg REAL,
-    tiempo_min REAL,
-    nota_ingesta TEXT
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS uq_consumo_perfil_registro
-ON consumo_perfil_acero (
-    fuente_doc,
-    COALESCE(pagina, -1),
-    familia_perfil,
-    perfil_raw,
-    proceso,
-    COALESCE(longitud_in, -1.0)
-);
-
-CREATE INDEX IF NOT EXISTS idx_perfil_norm
-ON consumo_perfil_acero (familia_perfil, perfil_norm, proceso);
-
--- ----------------------------------------------------------------------------
--- 3. Borradores generados por Apu (fuente de verdad operativa del laboratorio)
--- ----------------------------------------------------------------------------
+-- 1. Borradores generados por Apu.
 CREATE TABLE IF NOT EXISTS apu_borrador (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     borrador_codigo TEXT UNIQUE,            -- Ej. BR-PRE-0023
     clave_concepto TEXT,                    -- Referencia lógica a conceptos.clave en canonico_lab.db
     sesion_id TEXT NOT NULL,
+    proveedor_llm TEXT NOT NULL             -- 'deepseek' | 'gemini' | 'openai'
+        CHECK (proveedor_llm IN ('deepseek', 'gemini', 'openai')),
+    modelo_llm TEXT NOT NULL,
     concepto TEXT NOT NULL,
     unidad TEXT NOT NULL,
     alcance TEXT NOT NULL
@@ -116,7 +48,7 @@ CREATE INDEX IF NOT EXISTS idx_borrador_sesion ON apu_borrador (sesion_id);
 CREATE INDEX IF NOT EXISTS idx_borrador_concepto ON apu_borrador (clave_concepto, estado);
 
 -- ----------------------------------------------------------------------------
--- 4. Cola de insumos pendientes (propuestos por Apu, pendiente de cotización/asignación)
+-- 2. Cola de insumos pendientes (propuestos por Apu, pendiente de cotización/asignación)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS insumo_pendiente (
     id_temporal TEXT PRIMARY KEY,
@@ -137,7 +69,7 @@ CREATE TABLE IF NOT EXISTS insumo_pendiente (
 CREATE INDEX IF NOT EXISTS idx_insumo_sesion ON insumo_pendiente (sesion_id, estado);
 
 -- ----------------------------------------------------------------------------
--- 5. Bitácora de herramientas y guardrails (trazabilidad de llamadas LLM)
+-- 3. Bitácora de herramientas y guardrails (trazabilidad de llamadas LLM)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS llm_bitacora (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -151,7 +83,9 @@ CREATE TABLE IF NOT EXISTS llm_bitacora (
             'guardrail_warn',
             'guardrail_block',
             'llm_response',
-            'promotion'
+            'promotion',
+            'pre_flight',
+            'review'
         )),
     nombre_tool TEXT,
     args_json TEXT,
@@ -162,7 +96,7 @@ CREATE TABLE IF NOT EXISTS llm_bitacora (
 CREATE INDEX IF NOT EXISTS idx_bitacora_sesion ON llm_bitacora (sesion_id, paso);
 
 -- ----------------------------------------------------------------------------
--- 6. Registro de correcciones humanas (deltas IA vs humano)
+-- 4. Registro de correcciones humanas (deltas IA vs humano)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS apu_correccion (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

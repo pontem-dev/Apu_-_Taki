@@ -9,13 +9,13 @@ A) canonico_lab.db  -> SOLO LECTURA (clon aislado de costos_canonico.db)
    Modo: sqlite3.connect("file:...?mode=ro", uri=True)
 
 B) laboratorio_apu.db -> ESCRITURA CONTROLADA (base de trabajo del laboratorio)
-   Tablas: apu_borrador, insumo_pendiente, llm_bitacora, apu_correccion,
-           rendimiento_referencia, consumo_perfil_acero
+   Tablas: apu_borrador, insumo_pendiente, llm_bitacora, apu_correccion
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,6 +31,9 @@ from src.apu_models import (
 LAB_DIR = Path(__file__).resolve().parent.parent
 CANONICO_DB = LAB_DIR / "canonico_lab.db"
 LABORATORIO_DB = LAB_DIR / "laboratorio_apu.db"
+
+# Flag para asegurar tablas solo una vez por proceso
+_tablas_aseguradas = False
 
 
 def ahora_iso() -> str:
@@ -51,10 +54,13 @@ def conectar_canonico_ro() -> sqlite3.Connection:
 
 def conectar_laboratorio() -> sqlite3.Connection:
     """Conecta a laboratorio_apu.db (lectura/escritura). Crea tablas si faltan."""
+    global _tablas_aseguradas
     con = sqlite3.connect(str(LABORATORIO_DB))
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
-    _asegurar_tablas(con)
+    if not _tablas_aseguradas:
+        _asegurar_tablas(con)
+        _tablas_aseguradas = True
     return con
 
 
@@ -68,7 +74,36 @@ def _asegurar_tablas(con: sqlite3.Connection) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Utilidad de búsqueda LIKE flexible (orden independiente de tokens)
+# ---------------------------------------------------------------------------
+
+def _construir_like_flexible(texto: str) -> str:
+    """Arma un patrón LIKE que coincida sin importar el orden de los tokens.
+    Ej: 'concreto 250' coincide con '250 concreto' y 'f'c=250'."""
+    tokens = re.findall(r"[a-z0-9áéíóúñ]+", texto.lower())
+    stop = {"de","del","la","las","los","el","en","y","a","o","con","por","para","sin",
+            "cm","mm","m2","m3","ml","pza","kg","lt","mts","mt","incluye","incluido"}
+    tokens = [t for t in tokens if len(t) > 2 and t not in stop]
+    if not tokens:
+        return "%%"
+    # Cada token debe aparecer en algún lugar del texto (AND de LIKE)
+    return tokens
+
+
+def _aplicar_like_flexible(sql_base: str, tokens: list[str], params: list[Any],
+                           columnas: list[str]) -> tuple[str, list[Any]]:
+    """Agrega condiciones LIKE para que CADA token aparezca en ALGUNA de las columnas."""
+    for tok in tokens:
+        like = f"%{tok}%"
+        condiciones = " OR ".join([f"{col} LIKE ?" for col in columnas])
+        sql_base += f" AND ({condiciones})"
+        params.extend([like] * len(columnas))
+    return sql_base, params
+
+
+# ---------------------------------------------------------------------------
 # Consultas de lectura a canonico_lab.db (solo lectura)
+# SIN precios: el LLM nunca debe ver costos.
 # ---------------------------------------------------------------------------
 
 def buscar_concepto(clave: str) -> Optional[dict]:
@@ -78,10 +113,8 @@ def buscar_concepto(clave: str) -> Optional[dict]:
             """
             SELECT c.id, c.clave, c.descripcion, c.unidad, c.paquete,
                    c.nivel_1, c.nivel_2, c.nivel_3, c.nivel_4,
-                   c.aplicacion, c.procedencia,
-                   v.origen_precio, v.precio_unitario AS pu_actual
+                   c.aplicacion, c.procedencia
             FROM conceptos c
-            LEFT JOIN v_concepto_pu v ON v.concepto_id = c.id
             WHERE c.clave = ? AND c.activo = 1
             """,
             (clave,),
@@ -98,19 +131,16 @@ def buscar_conceptos_sin_apu(limite: int = 50, filtro: str = "") -> list[dict]:
         sql = """
             SELECT c.clave, c.descripcion, c.unidad, c.paquete,
                    c.nivel_1, c.nivel_2, c.nivel_3, c.nivel_4,
-                   c.aplicacion, c.procedencia, c.precio_unitario_manual,
-                   c.precio_unitario_publicado, v.origen_precio,
-                   v.precio_unitario AS pu_actual
+                   c.aplicacion, c.procedencia
             FROM conceptos c
             LEFT JOIN apus a ON a.concepto_id = c.id AND a.es_vigente = 1
-            LEFT JOIN v_concepto_pu v ON v.concepto_id = c.id
             WHERE c.activo = 1 AND a.id IS NULL
         """
         params: list[Any] = []
         if filtro:
-            sql += " AND (c.descripcion LIKE ? OR c.clave LIKE ?)"
-            like = f"%{filtro}%"
-            params.extend([like, like])
+            tokens = _construir_like_flexible(filtro)
+            columnas = ["c.descripcion", "c.clave"]
+            sql, params = _aplicar_like_flexible(sql, tokens, params, columnas)
         sql += " ORDER BY c.paquete, c.nivel_1, c.clave LIMIT ?"
         params.append(limite)
         cur = con.execute(sql, params)
@@ -121,25 +151,25 @@ def buscar_conceptos_sin_apu(limite: int = 50, filtro: str = "") -> list[dict]:
 
 def buscar_insumos_catalogo(
     texto: str,
-    limite: int = 12,
+    limite: int = 50,
     tipo_opcional: Optional[str] = None,
     unidad_opcional: Optional[str] = None,
 ) -> list[dict]:
-    """Busca insumos en canonico_lab.db por descripción/familia (solo lectura)."""
+    """Busca insumos en canonico_lab.db por descripción/familia (solo lectura).
+    NUNCA devuelve precios: el LLM no debe ver costos."""
     con = conectar_canonico_ro()
     try:
-        like = "%" + "%".join(t for t in texto.lower().split() if len(t) > 2) + "%"
-        if not texto or len(texto) < 2:
-            like = "%%"
         sql = """
             SELECT i.clave, i.descripcion, i.tipo, i.unidad, i.familia,
-                   i.subfamilia, p.precio, p.fecha_vigencia_desde
+                   i.subfamilia
             FROM insumos i
-            LEFT JOIN v_insumo_precio_actual p ON p.insumo_id = i.id
             WHERE i.activo = 1
-              AND (i.descripcion LIKE ? OR i.familia LIKE ? OR i.subfamilia LIKE ?)
         """
-        params: list[Any] = [like, like, like]
+        params: list[Any] = []
+        if texto and len(texto) >= 2:
+            tokens = _construir_like_flexible(texto)
+            columnas = ["i.descripcion", "i.familia", "i.subfamilia"]
+            sql, params = _aplicar_like_flexible(sql, tokens, params, columnas)
         if tipo_opcional:
             sql += " AND i.tipo = ?"
             params.append(tipo_opcional)
@@ -154,7 +184,9 @@ def buscar_insumos_catalogo(
         con.close()
 
 
-def buscar_cuadrillas(limite: int = 10) -> list[dict]:
+def buscar_cuadrillas(limite: int = 50) -> list[dict]:
+    """TODAS las cuadrillas activas; el filtrado por texto se hace en Python
+    para no perderse cuadrillas por un LIMIT 10 prematuro."""
     con = conectar_canonico_ro()
     try:
         cur = con.execute(
@@ -163,16 +195,16 @@ def buscar_cuadrillas(limite: int = 10) -> list[dict]:
                    c.pct_herramienta_menor, c.horas_jornada
             FROM cuadrillas c
             WHERE c.activo = 1
-            LIMIT ?
-            """,
-            (limite,),
+            ORDER BY c.nombre
+            """
         )
         return [dict(r) for r in cur.fetchall()]
     finally:
         con.close()
 
 
-def buscar_equipos(limite: int = 10) -> list[dict]:
+def buscar_equipos(limite: int = 50) -> list[dict]:
+    """TODOS los equipos activos; el filtrado por texto se hace en Python."""
     con = conectar_canonico_ro()
     try:
         cur = con.execute(
@@ -181,13 +213,25 @@ def buscar_equipos(limite: int = 10) -> list[dict]:
                    e.marca, e.modelo
             FROM equipos e
             WHERE e.activo = 1
-            LIMIT ?
-            """,
-            (limite,),
+            ORDER BY e.nombre
+            """
         )
         return [dict(r) for r in cur.fetchall()]
     finally:
         con.close()
+
+
+def filtrar_por_texto(items: list[dict], texto: str, columnas: list[str]) -> list[dict]:
+    """Filtra una lista de diccionarios en Python usando LIKE flexible."""
+    if not texto or len(texto) < 2:
+        return items
+    tokens = _construir_like_flexible(texto)
+    resultado = []
+    for item in items:
+        texto_combinado = " ".join(str(item.get(c, "")) for c in columnas).lower()
+        if all(tok in texto_combinado for tok in tokens):
+            resultado.append(item)
+    return resultado
 
 
 def buscar_apu_similar_por_concepto(clave_concepto: str) -> Optional[dict]:
@@ -211,6 +255,26 @@ def buscar_apu_similar_por_concepto(clave_concepto: str) -> Optional[dict]:
         )
         row = cur.fetchone()
         return dict(row) if row else None
+    finally:
+        con.close()
+
+
+def validar_clave_existe(clave: str, tabla: str = "insumos") -> bool:
+    """Verifica si una clave existe en la tabla indicada de canonico_lab.db."""
+    tablas_validas = {"insumos", "cuadrillas", "equipos", "apus"}
+    if tabla not in tablas_validas:
+        raise ValueError(f"Tabla no válida: {tabla}")
+    con = conectar_canonico_ro()
+    try:
+        if tabla == "insumos":
+            cur = con.execute("SELECT 1 FROM insumos WHERE clave = ? AND activo = 1 LIMIT 1", (clave,))
+        elif tabla == "cuadrillas":
+            cur = con.execute("SELECT 1 FROM cuadrillas WHERE clave = ? AND activo = 1 LIMIT 1", (clave,))
+        elif tabla == "equipos":
+            cur = con.execute("SELECT 1 FROM equipos WHERE clave = ? AND activo = 1 LIMIT 1", (clave,))
+        else:  # apus
+            cur = con.execute("SELECT 1 FROM apus WHERE codigo = ? AND es_vigente = 1 LIMIT 1", (clave,))
+        return cur.fetchone() is not None
     finally:
         con.close()
 
@@ -315,15 +379,27 @@ def listar_borradores(estado: Optional[str] = None) -> list[dict]:
         con.close()
 
 
+# ---------------------------------------------------------------------------
+# Bitácora unificada (único lugar que escribe en llm_bitacora)
+# ---------------------------------------------------------------------------
+
+_contador_paso_global = 0
+
+
 def registrar_bitacora(
     sesion_id: str,
-    paso: int,
     evento: str,
     borrador_id: Optional[int] = None,
+    paso: Optional[int] = None,
     nombre_tool: Optional[str] = None,
     args_json: Optional[str] = None,
     resultado_json: Optional[str] = None,
-) -> None:
+) -> int:
+    """Única función que escribe en llm_bitacora. Devuelve el paso asignado."""
+    global _contador_paso_global
+    if paso is None:
+        _contador_paso_global += 1
+        paso = _contador_paso_global
     con = conectar_laboratorio()
     try:
         con.execute(
@@ -344,6 +420,19 @@ def registrar_bitacora(
             ),
         )
         con.commit()
+        return paso
+    finally:
+        con.close()
+
+
+def obtener_insumos_pendientes(borrador_id: int) -> list[dict]:
+    con = conectar_laboratorio()
+    try:
+        cur = con.execute(
+            "SELECT * FROM insumo_pendiente WHERE borrador_id = ? AND estado = 'pendiente'",
+            (borrador_id,),
+        )
+        return [dict(r) for r in cur.fetchall()]
     finally:
         con.close()
 
@@ -422,3 +511,62 @@ def registrar_insumo_pendiente(
 def obtener_sesion_actual() -> str:
     """Devuelve un ID de sesión basado en fecha/hora."""
     return datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+
+
+def resolver_insumo_id(
+    con_canonico: sqlite3.Connection,
+    clave: Optional[str],
+    tipo: Optional[str],
+) -> Optional[int]:
+    """Dada una clave, devuelve el insumo_id en canonico_lab.db (insumos, cuadrillas o equipos)."""
+    if not clave:
+        return None
+    cur = con_canonico.execute(
+        "SELECT id FROM insumos WHERE clave = ? AND activo = 1 LIMIT 1",
+        (clave,),
+    )
+    row = cur.fetchone()
+    if row:
+        return row["id"]
+    cur = con_canonico.execute(
+        "SELECT id FROM cuadrillas WHERE clave = ? AND activo = 1 LIMIT 1",
+        (clave,),
+    )
+    row = cur.fetchone()
+    if row:
+        return row["id"]
+    cur = con_canonico.execute(
+        "SELECT id FROM equipos WHERE clave = ? AND activo = 1 LIMIT 1",
+        (clave,),
+    )
+    row = cur.fetchone()
+    if row:
+        return row["id"]
+    return None
+
+
+def validar_claves_borrador(
+    borrador: dict,
+    con_canonico: sqlite3.Connection,
+) -> list[str]:
+    """Valida que todos los componentes tengan clave valida en canonico
+    o id_temporal resuelto. Devuelve lista de errores."""
+    errores: list[str] = []
+    payload = json.loads(borrador["payload_json"])
+    componentes = payload.get("componentes", [])
+    for i, comp in enumerate(componentes):
+        clave = comp.get("clave")
+        id_temporal = comp.get("id_temporal")
+        es_porcentual = comp.get("es_porcentual", False)
+        if es_porcentual:
+            continue
+        if not clave and not id_temporal:
+            errores.append(
+                f"Componente {i+1} ('{comp.get('descripcion','')}'): sin clave oficial ni id_temporal"
+            )
+            continue
+        if clave and not resolver_insumo_id(con_canonico, clave, comp.get("tipo")):
+            errores.append(
+                f"Componente {i+1} ('{comp.get('descripcion','')}'): clave '{clave}' no existe en canonico_lab.db"
+            )
+    return errores

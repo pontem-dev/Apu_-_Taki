@@ -84,36 +84,15 @@ def _leer_env_simple(ruta: str = ".env") -> dict:
 
 
 def cargar_config() -> dict:
-    env = _leer_env_simple()
-    secrets_dir = Path(".secrets")
-    if secrets_dir.exists() and secrets_dir.is_dir():
-        for archivo in secrets_dir.iterdir():
-            if archivo.is_file() and not archivo.name.startswith("."):
-                try:
-                    valor = archivo.read_text(encoding="utf-8", errors="ignore").splitlines()
-                    valor = next((l.strip() for l in valor if l.strip() and not l.startswith("#")), "")
-                    if valor:
-                        env[archivo.name] = valor.strip().strip('"').strip("'")
-                except Exception:
-                    pass
+    env = {}
+    # Lee exclusivamente de .secrets/.env (ruta absoluta, no variables del sistema)
+    secrets_env = LAB_DIR / ".secrets" / ".env"
+    if secrets_env.exists():
+        env = _leer_env_simple(str(secrets_env))
     return {
-        "api_key": (
-            os.environ.get("PONTEM_API_KEY")
-            or env.get("PONTEM_API_KEY")
-            or os.environ.get("API_KEY")
-            or env.get("API_KEY")
-            or ""
-        ),
-        "base_url": (
-            os.environ.get("PONTEM_BASE_URL")
-            or env.get("PONTEM_BASE_URL")
-            or "https://api.openai.com/v1"
-        ).rstrip("/"),
-        "modelo": (
-            os.environ.get("PONTEM_MODEL")
-            or env.get("PONTEM_MODEL")
-            or "gpt-4o-mini"
-        ),
+        "api_key": env.get("PONTEM_API_KEY", ""),
+        "base_url": (env.get("PONTEM_BASE_URL") or "https://api.deepseek.com").rstrip("/"),
+        "modelo": env.get("PONTEM_MODEL") or "deepseek-flash",
     }
 
 
@@ -257,8 +236,10 @@ def banner_inicio(config: dict) -> None:
     console.print(Panel.fit(
         "[bold cyan]PONTEM — Laboratorio de APU[/bold cyan]\n"
         "[bold]Agente Apu[/bold] · Especialista en Análisis de Precios Unitarios\n"
-        f"Modelo: [magenta]{config['modelo']}[/magenta]  |  Endpoint: [blue]{config['base_url']}[/blue]\n"
-        "Escribe [green]/apu <concepto>[/green] para iniciar. [green]/salir[/green] para salir.",
+        f"Modelo: [magenta]{config['modelo']}[/magenta]\n"
+        "Escribe [green]/apu <tu concepto>[/green] para empezar.\n"
+        "Ejemplo: [green]/apu muro de tablaroca de 1/2\"[/green]\n"
+        "Escribe [green]/salir[/green] para salir.",
         border_style="cyan",
     ))
     console.print()
@@ -354,21 +335,30 @@ def main() -> None:
             # --- Generar borrador con Apu ---
             elif comando == "/apu":
                 if not argumento:
-                    console.print("[red]Uso: /apu <concepto> [unidad] [alcance][/red]")
-                    console.print("Ejemplo: /apu muro de block 15 cm m2 suministro_colocacion")
+                    console.print("[red]Dime qué concepto necesitas. Ejemplo:[/red]")
+                    console.print("  /apu muro de tablaroca de 1/2\" de doble cara")
                     continue
-                partes = argumento.split()
-                concepto = argumento
-                unidad = partes[1] if len(partes) > 1 else "m2"
-                alcance = partes[2] if len(partes) > 2 else "ambiguo"
+
+                concepto = argumento.strip()
+                unidad = "m2"          # por defecto; Apu la ajustará si es necesario
+                alcance = "ambiguo"    # siempre ambos: suministro + instalación
                 clave_concepto = None
-                # Detectar si el primer token parece una clave (PRE-XXXX)
-                if re.match(r"^[A-Z]{2,}-?\d{3,}$", partes[0]):
-                    clave_concepto = partes[0].replace("-", "-")
-                    concepto = " ".join(partes[1:]) if len(partes) > 1 else partes[0]
+
+                # Detectar si el primer token es una clave tipo PRE-XXXX
+                primer_token = argumento.split()[0] if argumento.split() else ""
+                if re.match(r"^[A-Z]{2,}-?\d{3,}$", primer_token):
+                    clave_concepto = primer_token
+                    concepto = " ".join(argumento.split()[1:]).strip() or argumento
+
+                # Si el último token suena a unidad suelta, la separa
+                unidades_sueltas = {"m2","m3","ml","kg","pza","pzs","un","und","unds","ton","lt","hr","jor","dia","día"}
+                partes = argumento.split()
+                if len(partes) > 1 and partes[-1].lower().strip('".,') in unidades_sueltas:
+                    unidad = partes[-1].lower().strip('".,')
+                    concepto = " ".join(partes[:-1]).strip()
 
                 sesion.limpiar_stream()
-                sesion.agregar_stream(f"> /apu concepto='{concepto}' unidad='{unidad}' alcance='{alcance}'")
+                sesion.agregar_stream(f"> /apu '{concepto}' (unidad: {unidad}, alcance: suministro + instalación)")
                 sesion.builder = ApuBuilder(
                     modelo=config["modelo"],
                     base_url=config["base_url"],
@@ -580,21 +570,27 @@ def main() -> None:
             elif comando == "texto":
                 sesion.limpiar_stream()
                 sesion.agregar_stream(f"> {argumento}")
-                # Si hay builder activo, intentar interpretar como continuación de concepto
-                if sesion.builder and not sesion.modo_tako_activo:
-                    try:
-                        resultado = sesion.builder.generar_borrador(
-                            concepto=argumento,
-                            unidad="m2",
-                            alcance="ambiguo",
-                        )
-                        sesion.borrador_actual_codigo = resultado["borrador_codigo"]
-                        sesion.borrador_actual_payload = resultado["payload"]
-                        sesion.agregar_stream(f"✓ Borrador generado: {resultado['borrador_codigo']}")
-                    except Exception as e:
-                        sesion.agregar_stream(f"✗ Error: {e}")
-                else:
-                    console.print("[yellow]Comando no reconocido. Escribe /ayuda para ver comandos.[/yellow]")
+                if not sesion.builder:
+                    sesion.builder = ApuBuilder(
+                        modelo=config["modelo"],
+                        base_url=config["base_url"],
+                        api_key=config["api_key"],
+                        sesion_id=sesion.sesion_id,
+                    )
+                try:
+                    resultado = sesion.builder.generar_borrador(
+                        concepto=argumento,
+                        unidad="m2",
+                        alcance="ambiguo",
+                    )
+                    sesion.borrador_actual_codigo = resultado["borrador_codigo"]
+                    sesion.borrador_actual_payload = resultado["payload"]
+                    sesion.agregar_stream(f"✓ Borrador generado: {resultado['borrador_codigo']}")
+                    sesion.agregar_stream(f"  Componentes: {resultado['componentes']} | Alertas: {len(resultado['alertas'])}")
+                    for a in resultado["alertas"]:
+                        sesion.agregar_stream(f"  ⚠ {a}")
+                except Exception as e:
+                    sesion.agregar_stream(f"✗ Error: {e}")
                 continue
 
             else:
