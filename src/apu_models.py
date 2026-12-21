@@ -163,6 +163,8 @@ class ApuBorradorDB(BaseModel):
     borrador_codigo: str
     clave_concepto: Optional[str] = None
     sesion_id: str
+    proveedor_llm: str = Field(default="deepseek")
+    modelo_llm: str = Field(default="deepseek-flash")
     concepto: str
     unidad: str
     alcance: AlcanceConcepto

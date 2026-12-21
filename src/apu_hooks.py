@@ -10,6 +10,7 @@ de pasos global para no duplicar pasos con HerramientasApu.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any, Optional
@@ -55,7 +56,7 @@ class HooksApu:
             borrador_id=self.borrador_id,
             evento="llm_response",
             nombre_tool="pre_flight",
-            args_json={"concepto": concepto, "unidad": unidad, "alcance": alcance},
+            args_json=json.dumps({"concepto": concepto, "unidad": unidad, "alcance": alcance}),
         )
         return {
             "ok": True,
@@ -108,7 +109,7 @@ class HooksApu:
             borrador_id=self.borrador_id,
             evento="tool_result",
             nombre_tool=nombre_tool,
-            resultado_json=resultado,
+            resultado_json=json.dumps(resultado),
         )
         return {"ok": True}
 
@@ -126,13 +127,13 @@ class HooksApu:
             borrador_id=self.borrador_id,
             evento="llm_response",
             nombre_tool="post_llm",
-            args_json={
+            args_json=json.dumps({
                 "confianza_global": borrador.confianza_global,
                 "componentes": len(borrador.componentes),
                 "alertas": len(borrador.alertas),
                 "valido": validacion_guardrails["valido"],
                 "bloqueos": validacion_guardrails["bloqueos"],
-            },
+            }),
         )
         return {
             "ok": validacion_guardrails["valido"],
@@ -169,11 +170,11 @@ class HooksApu:
             borrador_id=borrador_id,
             evento="llm_response",
             nombre_tool="review",
-            args_json={
+            args_json=json.dumps({
                 "componente": campo_o_componente,
                 "delta": tipo_delta,
                 "comentario": comentario,
-            },
+            }),
         )
 
     # ------------------------------------------------------------------
@@ -240,11 +241,11 @@ class HooksApu:
         registrar_bitacora(
             sesion_id=self.sesion_id,
             evento="promotion",
-            args_json={
+            args_json=json.dumps({
                 "borrador_codigo": borrador_codigo,
                 "aprobado_por": aprobado_por,
                 "apu_id_canonico": apu_id_canonico,
-            },
+            }),
         )
         return {
             "ok": True,

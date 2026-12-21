@@ -77,16 +77,14 @@ def _asegurar_tablas(con: sqlite3.Connection) -> None:
 # Utilidad de búsqueda LIKE flexible (orden independiente de tokens)
 # ---------------------------------------------------------------------------
 
-def _construir_like_flexible(texto: str) -> str:
-    """Arma un patrón LIKE que coincida sin importar el orden de los tokens.
-    Ej: 'concreto 250' coincide con '250 concreto' y 'f'c=250'."""
+def _construir_like_flexible(texto: str) -> list[str]:
+    """Arma una lista de tokens para búsqueda LIKE flexible (AND de tokens).
+    Ej: 'concreto 250' coincide con '250 concreto' y 'f'c=250'.
+    Siempre devuelve list[str] para evitar bugs de tipo."""
     tokens = re.findall(r"[a-z0-9áéíóúñ]+", texto.lower())
     stop = {"de","del","la","las","los","el","en","y","a","o","con","por","para","sin",
             "cm","mm","m2","m3","ml","pza","kg","lt","mts","mt","incluye","incluido"}
     tokens = [t for t in tokens if len(t) > 2 and t not in stop]
-    if not tokens:
-        return "%%"
-    # Cada token debe aparecer en algún lugar del texto (AND de LIKE)
     return tokens
 
 
@@ -223,9 +221,11 @@ def buscar_equipos(limite: int = 50) -> list[dict]:
 
 def filtrar_por_texto(items: list[dict], texto: str, columnas: list[str]) -> list[dict]:
     """Filtra una lista de diccionarios en Python usando LIKE flexible."""
-    if not texto or len(texto) < 2:
+    if not items:
         return items
-    tokens = _construir_like_flexible(texto)
+    tokens = _construir_like_flexible(texto) if texto and len(texto) >= 2 else []
+    if not tokens:
+        return items
     resultado = []
     for item in items:
         texto_combinado = " ".join(str(item.get(c, "")) for c in columnas).lower()
@@ -235,18 +235,15 @@ def filtrar_por_texto(items: list[dict], texto: str, columnas: list[str]) -> lis
 
 
 def buscar_apu_similar_por_concepto(clave_concepto: str) -> Optional[dict]:
-    """Devuelve el APU vigente de un concepto si existe (para uso como base)."""
+    """Devuelve el APU vigente de un concepto si existe (para uso como base).
+    NUNCA devuelve precios: solo estructura (componentes, cantidades, rendimientos)."""
     con = conectar_canonico_ro()
     try:
         cur = con.execute(
             """
-            SELECT a.id, a.codigo, a.nombre, a.version, a.es_vigente,
-                   r.costo_directo, r.precio_unitario,
-                   r.materiales, r.mano_obra, r.equipos, r.auxiliares,
-                   r.servicios, r.otros
+            SELECT a.id, a.codigo, a.nombre, a.version, a.es_vigente
             FROM apus a
             JOIN conceptos c ON c.id = a.concepto_id
-            JOIN v_apu_resumen r ON r.apu_id = a.id
             WHERE c.clave = ? AND a.es_vigente = 1
             ORDER BY a.version DESC
             LIMIT 1
@@ -289,16 +286,18 @@ def crear_borrador_db(borrador: ApuBorradorDB) -> int:
         cur = con.execute(
             """
             INSERT INTO apu_borrador
-            (borrador_codigo, clave_concepto, sesion_id, concepto, unidad,
-             alcance, base_similar_id, rendimiento_ref_valor,
+            (borrador_codigo, clave_concepto, sesion_id, proveedor_llm, modelo_llm,
+             concepto, unidad, alcance, base_similar_id, rendimiento_ref_valor,
              rendimiento_ref_unidad, confianza_global, estado, payload_json,
              archivo_espejo, creado_en, actualizado_en)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 borrador.borrador_codigo,
                 borrador.clave_concepto,
                 borrador.sesion_id,
+                borrador.proveedor_llm,
+                borrador.modelo_llm,
                 borrador.concepto,
                 borrador.unidad,
                 borrador.alcance,

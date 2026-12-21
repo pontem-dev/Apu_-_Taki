@@ -45,6 +45,13 @@ from src.apu_repository import (
 )
 
 
+def _clean_param(val: Any) -> Any:
+    """Convierte dicts/lists a string JSON para evitar errores de binding en SQLite."""
+    if isinstance(val, (dict, list)):
+        return json.dumps(val, ensure_ascii=False)
+    return val
+
+
 def conectar_canonico_rw(ruta: str) -> sqlite3.Connection:
     con = sqlite3.connect(ruta)
     con.row_factory = sqlite3.Row
@@ -110,20 +117,20 @@ def promover(
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
             """,
             (
-                borrador.get("clave_concepto"),
-                borrador.get("concepto"),
-                borrador.get("unidad"),
-                payload.get("paquete") or borrador.get("paquete") or "",
-                payload.get("nivel_1") or "",
-                payload.get("nivel_2") or "",
-                payload.get("nivel_3") or "",
-                payload.get("nivel_4") or "",
-                payload.get("aplicacion") or borrador.get("aplicacion") or "general",
-                payload.get("procedencia") or borrador.get("procedencia") or "manual",
+                _clean_param(borrador.get("clave_concepto")),
+                _clean_param(borrador.get("concepto")),
+                _clean_param(borrador.get("unidad")),
+                _clean_param(payload.get("paquete") or borrador.get("paquete") or ""),
+                _clean_param(payload.get("nivel_1") or ""),
+                _clean_param(payload.get("nivel_2") or ""),
+                _clean_param(payload.get("nivel_3") or ""),
+                _clean_param(payload.get("nivel_4") or ""),
+                _clean_param(payload.get("aplicacion") or borrador.get("aplicacion") or "general"),
+                _clean_param(payload.get("procedencia") or borrador.get("procedencia") or "manual"),
                 "MXN",
                 "CHIHUAHUA",
                 1,
-                borrador.get("notas") or "",
+                _clean_param(borrador.get("notas") or ""),
             ),
         )
         cur = con_can.execute(
@@ -145,10 +152,10 @@ def promover(
                     0, 0, 0, 0, date('now'), ?, datetime('now'))
             """,
             (
-                borrador.get("borrador_codigo"),
-                borrador.get("concepto"),
+                _clean_param(borrador.get("borrador_codigo")),
+                _clean_param(borrador.get("concepto")),
                 concepto_id_produccion,
-                borrador.get("notas") or "Promovido desde laboratorio APU",
+                _clean_param(borrador.get("notas") or "Promovido desde laboratorio APU"),
             ),
         )
         apu_id_produccion = cur.lastrowid
@@ -187,13 +194,13 @@ def promover(
                     apu_id_produccion,
                     idx,
                     insumo_id,
-                    descripcion,
-                    modo,
-                    cantidad_db,
-                    rendimiento_db,
-                    unidad_tiempo or unidad,
-                    factor_desperdicio,
-                    nota,
+                    _clean_param(descripcion),
+                    _clean_param(modo),
+                    _clean_param(cantidad_db),
+                    _clean_param(rendimiento_db),
+                    _clean_param(unidad_tiempo or unidad),
+                    _clean_param(factor_desperdicio),
+                    _clean_param(nota),
                 ),
             )
 

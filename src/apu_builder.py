@@ -425,6 +425,8 @@ def _crear_borrador_db_desde_modelo(
         borrador_codigo=borrador_codigo,
         clave_concepto=clave_concepto,
         sesion_id=sesion_id,
+        proveedor_llm="deepseek",
+        modelo_llm="deepseek-flash",
         concepto=concepto,
         unidad=unidad,
         alcance=alcance,
