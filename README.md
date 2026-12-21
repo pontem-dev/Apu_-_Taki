@@ -339,6 +339,8 @@ Escribe `/ayuda` dentro del CLI para ver la lista completa. Principales:
 | `/diff` | Vista de diferencias IA vs revisión humana |
 | `/exportar [archivo.xlsx]` | Exporta borrador activo a Excel |
 | `/importar <archivo.xlsx> [revisado_por]` | Importa Excel revisado y registra deltas en `apu_correccion` |
+| `/pendientes [código]` | Lista insumos temporales pendientes de asignar clave oficial |
+| `/resolver <id_temporal> <clave>` | Asigna una clave oficial a un insumo pendiente y actualiza el borrador |
 | `/aprobar` | Aprueba borrador activo (pide nombres de revisor y aprobador) |
 | `/promover` | Marca como promovido (requiere confirmación explícita) |
 | `/lista` | Lista borradores en `laboratorio_apu.db` |

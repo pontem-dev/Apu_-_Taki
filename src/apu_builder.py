@@ -35,6 +35,7 @@ from src.apu_repository import (
     ahora_iso,
     registrar_bitacora,
     registrar_evento,
+    generar_clave_concepto_provisional,
     LAB_DIR,
 )
 from src.apu_tools import HerramientasApu
@@ -195,6 +196,11 @@ class ApuBuilder:
                 except Exception:
                     estructura_similar = None
 
+        # Clave de concepto: si el usuario no dio una, se asigna una provisional
+        # PRE-XXXX para que el borrador pueda revisarse y promoverse despues.
+        if not clave_concepto:
+            clave_concepto = generar_clave_concepto_provisional()
+
         # Construir prompt inicial (SIN contexto_catalogo: el LLM lo obtendrá por tools)
         system_prompt = _cargar_system_prompt_apu()
         user_prompt = self._construir_user_prompt(
@@ -208,6 +214,14 @@ class ApuBuilder:
             estructura_similar=estructura_similar,
         )
 
+        # Autorizar claves canónicas que vienen de la estructura análoga (RAG):
+        # provienen de canonico_lab.db (JOIN insumos), no son invenciones del LLM.
+        if estructura_similar:
+            for comp_est in estructura_similar.get("componentes", []) or []:
+                clave_est = comp_est.get("insumo_clave") or comp_est.get("clave")
+                if clave_est:
+                    self.tools.claves_autorizadas.add(str(clave_est))
+
         # Bucle de function calling
         datos_llm, error = self._llamar_con_tools(system_prompt, user_prompt)
 
@@ -219,6 +233,8 @@ class ApuBuilder:
             borrador = BorradorAPU(**datos_llm)
         except Exception as e:
             raise GuardrailViolation(f"JSON del LLM no cumple el contrato: {e}")
+        # La clave de concepto del borrador es la resuelta/provisional del laboratorio
+        borrador.clave_concepto = clave_concepto
 
         # Ejecutar guardrails deterministas
         validacion = validar_borrador(
@@ -255,12 +271,21 @@ class ApuBuilder:
             base_similar_id=base_similar_id,
             confianza_global=confianza_global,
             payload_json=payload_json,
+            proveedor_llm=self._proveedor_llm(),
+            modelo_llm=self.modelo,
         )
 
         self.borrador_db_id = borrador_db.id
         self.borrador_codigo = borrador_codigo
         self.tools.borrador_id = borrador_db.id
         self.hooks.borrador_id = borrador_db.id
+
+        # Enlazar insumos propuestos durante las tools (se crearon con borrador_id NULL)
+        try:
+            from src.apu_repository import asociar_insumos_pendientes_sesion
+            asociar_insumos_pendientes_sesion(self.sesion_id, borrador_db.id)
+        except Exception:
+            pass
 
         # A-02: registrar generación en bitácora de eventos
         try:
@@ -304,6 +329,17 @@ class ApuBuilder:
             "archivo_espejo": archivo_espejo,
             "presupuesto": self.tools.presupuesto_disponible(),
         }
+
+    # ------------------------------------------------------------------
+    # Proveedor LLM (schema apu_borrador solo admite deepseek/gemini/openai)
+    # ------------------------------------------------------------------
+    def _proveedor_llm(self) -> str:
+        texto = f"{self.base_url} {self.modelo}".lower()
+        if "deepseek" in texto:
+            return "deepseek"
+        if "gemini" in texto or "googleapis" in texto:
+            return "gemini"
+        return "openai"
 
     # ------------------------------------------------------------------
     # Bucle de function calling
@@ -378,38 +414,49 @@ class ApuBuilder:
 
             # Verificar si hay tool_calls
             if mensaje.get("tool_calls"):
-                # Registrar la llamada a tool
-                for tc in mensaje["tool_calls"]:
+                # DeepSeek thinking mode exige devolver reasoning_content en el
+                # mensaje assistant que contiene los tool_calls.
+                assistant_msg: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": mensaje.get("content") or "",
+                    "tool_calls": mensaje.get("tool_calls"),
+                }
+                if mensaje.get("reasoning_content"):
+                    assistant_msg["reasoning_content"] = mensaje.get("reasoning_content")
+                messages.append(assistant_msg)
+
+                # Ejecutar cada tool call y agregar su resultado
+                for tc in mensaje.get("tool_calls") or []:
                     nombre_funcion = tc["function"]["name"]
                     try:
                         args = json.loads(tc["function"]["arguments"])
                     except json.JSONDecodeError:
                         args = {}
 
-                    # Ejecutar la tool correspondiente
-                    if nombre_funcion == "buscar_insumo":
-                        resultado = self.tools.buscar_insumo(BuscarInsumoArgs(**args))
-                    elif nombre_funcion == "proponer_insumo_nuevo":
-                        resultado = self.tools.proponer_insumo_nuevo(ProponerInsumoNuevoArgs(**args))
-                    elif nombre_funcion == "consultar_referencia_tecnica":
-                        resultado = self.tools.consultar_referencia_tecnica(ConsultarReferenciaTecnicaArgs(**args))
-                    else:
-                        resultado = {"ok": False, "error": f"Tool desconocida: {nombre_funcion}"}
+                    # Ejecutar la tool correspondiente (errores de args vuelven al LLM)
+                    try:
+                        if nombre_funcion == "buscar_insumo":
+                            resultado = self.tools.buscar_insumo(BuscarInsumoArgs(**args))
+                        elif nombre_funcion == "proponer_insumo_nuevo":
+                            resultado = self.tools.proponer_insumo_nuevo(ProponerInsumoNuevoArgs(**args))
+                        elif nombre_funcion == "consultar_referencia_tecnica":
+                            resultado = self.tools.consultar_referencia_tecnica(ConsultarReferenciaTecnicaArgs(**args))
+                        else:
+                            resultado = {"ok": False, "error": f"Tool desconocida: {nombre_funcion}"}
+                    except Exception as e:
+                        resultado = {
+                            "ok": False,
+                            "error": f"Argumentos invalidos para {nombre_funcion}: {e}",
+                        }
 
-                    # Añadir assistant (con tool_calls) y tool (resultado) a messages
-                    messages.append({
-                        "role": "assistant",
-                        "content": None,
-                        "tool_calls": [tc],
-                    })
                     messages.append({
                         "role": "tool",
                         "tool_call_id": tc["id"],
                         "content": json.dumps(resultado, ensure_ascii=False),
                     })
 
-                    # Aviso al usuario en terminal
-                    print(f"  ⚙ {nombre_funcion}({tc['function']['arguments']})")
+                    # Aviso al usuario en terminal (ASCII para consolas Windows cp1252)
+                    print(f"  [tool] {nombre_funcion}({tc['function']['arguments']})")
 
                 continue  # siguiente iteración del bucle
 
@@ -651,6 +698,8 @@ def _crear_borrador_db_desde_modelo(
     base_similar_id: Optional[str],
     confianza_global: float,
     payload_json: str,
+    proveedor_llm: str = "deepseek",
+    modelo_llm: str = "deepseek-flash",
 ) -> Any:
     from src.apu_models import ApuBorradorDB
     from src.apu_repository import crear_borrador_db
@@ -659,8 +708,8 @@ def _crear_borrador_db_desde_modelo(
         borrador_codigo=borrador_codigo,
         clave_concepto=clave_concepto,
         sesion_id=sesion_id,
-        proveedor_llm="deepseek",
-        modelo_llm="deepseek-flash",
+        proveedor_llm=proveedor_llm,
+        modelo_llm=modelo_llm,
         concepto=concepto,
         unidad=unidad,
         alcance=alcance,

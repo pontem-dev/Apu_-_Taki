@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 from typing import Any, Optional
 
 from src.apu_models import BorradorAPU
@@ -61,56 +60,6 @@ class HooksApu:
             "ok": True,
             "sesion_id": self.sesion_id,
         }
-
-    # ------------------------------------------------------------------
-    # Before-tool: antes de cada llamada a herramienta
-    # ------------------------------------------------------------------
-    def before_tool(
-        self,
-        nombre_tool: str,
-        args: dict[str, Any],
-        presupuesto: dict[str, Any],
-    ) -> dict[str, Any]:
-        """Valida esquema, presupuesto, no-repetición y orden de herramientas."""
-        if presupuesto["total_usado"] >= 8:
-            raise RuntimeError(
-                "Presupuesto de herramientas agotado (8 llamadas efectivas)."
-            )
-
-        if nombre_tool == "proponer_insumo_nuevo":
-            if presupuesto["propuestas_usadas"] >= 3:
-                raise RuntimeError("Límite de propuestas nuevas (3) alcanzado.")
-
-        if nombre_tool == "consultar_referencia_tecnica":
-            if presupuesto["tecnicas_usadas"] >= 3:
-                raise RuntimeError("Límite de consultas técnicas (3) alcanzado.")
-
-        registrar_bitacora(
-            sesion_id=self.sesion_id,
-            borrador_id=self.borrador_id,
-            evento="tool_call",
-            nombre_tool=nombre_tool,
-            args_json=args,
-        )
-        return {"ok": True}
-
-    # ------------------------------------------------------------------
-    # After-tool: después de cada herramienta
-    # ------------------------------------------------------------------
-    def after_tool(
-        self,
-        nombre_tool: str,
-        resultado: dict[str, Any],
-    ) -> dict[str, Any]:
-        """Registra resultado real."""
-        registrar_bitacora(
-            sesion_id=self.sesion_id,
-            borrador_id=self.borrador_id,
-            evento="tool_result",
-            nombre_tool=nombre_tool,
-            resultado_json=json.dumps(resultado),
-        )
-        return {"ok": True}
 
     # ------------------------------------------------------------------
     # Post-LLM: después de recibir el JSON del modelo
@@ -184,6 +133,7 @@ class HooksApu:
     ) -> dict[str, Any]:
         """Verifica que el borrador esté listo para promover."""
         errores: list[str] = []
+        advertencias: list[str] = []
 
         if borrador.get("estado") != "aprobado":
             errores.append("El borrador no está en estado 'aprobado'.")
@@ -199,6 +149,19 @@ class HooksApu:
                 try:
                     errores_claves = validar_claves_borrador(borrador, con_can_ro)
                     errores.extend(errores_claves)
+                    # AP-21: advertir si el concepto ya tiene precio publicado activo
+                    clave_concepto = borrador.get("clave_concepto")
+                    if clave_concepto:
+                        row_precio = con_can_ro.execute(
+                            "SELECT precio_unitario_publicado FROM conceptos WHERE clave = ?",
+                            (clave_concepto,),
+                        ).fetchone()
+                        if row_precio and row_precio["precio_unitario_publicado"] is not None:
+                            advertencias.append(
+                                "El concepto ya tiene precio_unitario_publicado activo en "
+                                "produccion; la promocion creara una nueva version del APU "
+                                "y debera recalcularse/repubicarse el precio."
+                            )
                 finally:
                     con_can_ro.close()
             else:
@@ -220,33 +183,5 @@ class HooksApu:
         return {
             "puede_promover": len(errores) == 0,
             "errores": errores,
-        }
-
-    def ejecutar_promocion(
-        self,
-        borrador_codigo: str,
-        aprobado_por: str,
-        apu_id_canonico: Optional[str] = None,
-    ) -> dict[str, Any]:
-        """Marca el borrador como promovido en laboratorio_apu.db."""
-        from src.apu_repository import actualizar_estado_borrador
-        actualizar_estado_borrador(
-            codigo=borrador_codigo,
-            estado="promovido",
-            aprobado_por=aprobado_por,
-        )
-        registrar_bitacora(
-            sesion_id=self.sesion_id,
-            evento="promotion",
-            args_json=json.dumps({
-                "borrador_codigo": borrador_codigo,
-                "aprobado_por": aprobado_por,
-                "apu_id_canonico": apu_id_canonico,
-            }),
-        )
-        return {
-            "ok": True,
-            "borrador_codigo": borrador_codigo,
-            "estado": "promovido",
-            "aprobado_por": aprobado_por,
+            "advertencias": advertencias,
         }

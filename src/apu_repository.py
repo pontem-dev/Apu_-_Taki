@@ -153,6 +153,52 @@ def buscar_conceptos_sin_apu(limite: int = 50, filtro: str = "") -> list[dict]:
         con.close()
 
 
+def generar_clave_concepto_provisional() -> str:
+    """Genera la siguiente clave provisional PRE-XXXX disponible.
+
+    Considera las claves existentes en canonico_lab.db, todas las emitidas en
+    borradores del laboratorio (para no reutilizar PRE-XXXX ya promovidas) y,
+    si existe, las ya presentes en la BD de produccion."""
+    max_n = 0
+
+    def _considerar(clave: Any) -> None:
+        nonlocal max_n
+        m = re.match(r"^PRE-(\d+)$", str(clave or "").strip())
+        if m:
+            max_n = max(max_n, int(m.group(1)))
+
+    con = conectar_canonico_ro()
+    try:
+        for r in con.execute("SELECT clave FROM conceptos WHERE clave LIKE 'PRE-%'"):
+            _considerar(r["clave"])
+    finally:
+        con.close()
+
+    con_lab = conectar_laboratorio()
+    try:
+        for r in con_lab.execute(
+            "SELECT clave_concepto FROM apu_borrador WHERE clave_concepto LIKE 'PRE-%'"
+        ):
+            _considerar(r["clave_concepto"])
+    finally:
+        con_lab.close()
+
+    if PRODUCCION_DB.exists():
+        try:
+            con_prod = conectar_canonico_ro(str(PRODUCCION_DB))
+            try:
+                for r in con_prod.execute(
+                    "SELECT clave FROM conceptos WHERE clave LIKE 'PRE-%'"
+                ):
+                    _considerar(r["clave"])
+            finally:
+                con_prod.close()
+        except Exception:
+            pass
+
+    return f"PRE-{max_n + 1:04d}"
+
+
 def buscar_insumos_catalogo(
     texto: str,
     limite: int = 50,
@@ -175,8 +221,13 @@ def buscar_insumos_catalogo(
             columnas = ["i.descripcion", "i.familia", "i.subfamilia"]
             sql, params = _aplicar_like_flexible(sql, tokens, params, columnas)
         if tipo_opcional:
-            sql += " AND i.tipo = ?"
-            params.append(tipo_opcional)
+            if tipo_opcional == "herramienta":
+                # El canónico no tiene tipo 'herramienta'; la herramienta menor
+                # y porcentuales viven como 'servicio' (ej. HERR-MENOR).
+                sql += " AND (i.tipo = 'servicio' OR i.descripcion LIKE '%herramienta%')"
+            else:
+                sql += " AND i.tipo = ?"
+                params.append(tipo_opcional)
         if unidad_opcional:
             sql += " AND i.unidad = ?"
             params.append(unidad_opcional)
@@ -718,6 +769,173 @@ def registrar_insumo_pendiente(
         con.close()
 
 
+def generar_id_temporal_pendiente(sesion_id: str, inicio: int = 1) -> str:
+    """Devuelve el siguiente id_temporal libre tmp-<sesion>-NNN."""
+    con = conectar_laboratorio()
+    try:
+        n = max(inicio, 1)
+        while True:
+            candidato = f"tmp-{sesion_id}-{n:03d}"
+            existe = con.execute(
+                "SELECT 1 FROM insumo_pendiente WHERE id_temporal = ?", (candidato,)
+            ).fetchone()
+            if not existe:
+                return candidato
+            n += 1
+    finally:
+        con.close()
+
+
+def asociar_insumos_pendientes_sesion(sesion_id: str, borrador_id: int) -> int:
+    """Asocia al borrador los insumos propuestos durante su generación.
+
+    Las tools se ejecutan antes de que exista el borrador en BD, por lo que
+    insumo_pendiente se crea con borrador_id NULL y se enlaza al persistirlo."""
+    con = conectar_laboratorio()
+    try:
+        cur = con.execute(
+            """
+            UPDATE insumo_pendiente
+            SET borrador_id = ?, actualizado_en = ?
+            WHERE sesion_id = ? AND borrador_id IS NULL
+            """,
+            (borrador_id, ahora_iso(), sesion_id),
+        )
+        con.commit()
+        return cur.rowcount
+    finally:
+        con.close()
+
+
+def listar_insumos_pendientes(
+    borrador_id: Optional[int] = None,
+    estado: Optional[str] = "pendiente",
+) -> list[dict]:
+    """Lista insumos pendientes (de un borrador o de todo el laboratorio)."""
+    con = conectar_laboratorio()
+    try:
+        sql = "SELECT * FROM insumo_pendiente WHERE 1=1"
+        params: list[Any] = []
+        if borrador_id is not None:
+            sql += " AND borrador_id = ?"
+            params.append(borrador_id)
+        if estado:
+            sql += " AND estado = ?"
+            params.append(estado)
+        sql += " ORDER BY creado_en ASC, id_temporal ASC"
+        return [dict(r) for r in con.execute(sql, params).fetchall()]
+    finally:
+        con.close()
+
+
+def resolver_insumo_pendiente(
+    id_temporal: str,
+    clave_oficial: str,
+    estado: str = "aprobado",
+) -> dict:
+    """Asigna una clave oficial a un insumo temporal y lo marca resuelto.
+
+    Actualiza el insumo_pendiente y, si el borrador asociado lo usa, reemplaza
+    id_temporal por la clave oficial en su payload_json."""
+    if estado not in ("aprobado", "fusionado", "descartado"):
+        raise ValueError(f"Estado inválido para insumo pendiente: {estado}")
+    if not clave_oficial:
+        raise ValueError("clave_oficial es obligatoria")
+    if not validar_clave_existe(clave_oficial, "insumos"):
+        # También puede ser una cuadrilla o equipo
+        if not (
+            validar_clave_existe(clave_oficial, "cuadrillas")
+            or validar_clave_existe(clave_oficial, "equipos")
+        ):
+            raise ValueError(f"La clave oficial '{clave_oficial}' no existe en el catálogo canónico")
+
+    con = conectar_laboratorio()
+    try:
+        row = con.execute(
+            "SELECT * FROM insumo_pendiente WHERE id_temporal = ?", (id_temporal,)
+        ).fetchone()
+        if not row:
+            raise ValueError(f"Insumo pendiente no encontrado: {id_temporal}")
+        ahora = ahora_iso()
+        con.execute(
+            """
+            UPDATE insumo_pendiente
+            SET clave_oficial_asignada = ?, estado = ?, actualizado_en = ?
+            WHERE id_temporal = ?
+            """,
+            (clave_oficial, estado, ahora, id_temporal),
+        )
+
+        payload_actualizado = False
+        if row["borrador_id"]:
+            clave_previa = row["clave_oficial_asignada"]
+            brow = con.execute(
+                "SELECT * FROM apu_borrador WHERE id = ?", (row["borrador_id"],)
+            ).fetchone()
+            if brow and brow["payload_json"]:
+                payload = json.loads(brow["payload_json"])
+                cambios = 0
+                for comp in payload.get("componentes", []):
+                    coincide = comp.get("id_temporal") == id_temporal
+                    if (
+                        not coincide
+                        and clave_previa
+                        and comp.get("clave") == clave_previa
+                        and comp.get("tipo") == row["tipo"]
+                    ):
+                        # Reasignación de una clave ya resuelta previamente
+                        coincide = True
+                    if coincide:
+                        comp["id_temporal"] = None
+                        comp["clave"] = clave_oficial
+                        cambios += 1
+                if cambios:
+                    con.execute(
+                        "UPDATE apu_borrador SET payload_json = ?, actualizado_en = ? WHERE id = ?",
+                        (json.dumps(payload, ensure_ascii=False, indent=2), ahora, row["borrador_id"]),
+                    )
+                    payload_actualizado = True
+        con.commit()
+        return {
+            "id_temporal": id_temporal,
+            "clave_oficial": clave_oficial,
+            "estado": estado,
+            "payload_actualizado": payload_actualizado,
+        }
+    finally:
+        con.close()
+
+
+def actualizar_payload_borrador(
+    borrador_codigo: str,
+    payload: dict,
+    confianza_global: Optional[float] = None,
+) -> None:
+    """Persiste un payload revisado (validado por quien llama) en apu_borrador."""
+    con = conectar_laboratorio()
+    try:
+        ahora = ahora_iso()
+        if confianza_global is None:
+            con.execute(
+                "UPDATE apu_borrador SET payload_json = ?, actualizado_en = ? WHERE borrador_codigo = ?",
+                (json.dumps(payload, ensure_ascii=False, indent=2), ahora, borrador_codigo),
+            )
+        else:
+            con.execute(
+                "UPDATE apu_borrador SET payload_json = ?, confianza_global = ?, actualizado_en = ? "
+                "WHERE borrador_codigo = ?",
+                (
+                    json.dumps(payload, ensure_ascii=False, indent=2),
+                    confianza_global,
+                    ahora,
+                    borrador_codigo,
+                ),
+            )
+        con.commit()
+    finally:
+        con.close()
+
+
 def obtener_sesion_actual() -> str:
     """Devuelve un ID de sesión basado en fecha/hora."""
     return datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
@@ -767,16 +985,18 @@ def validar_claves_borrador(
     for i, comp in enumerate(componentes):
         clave = comp.get("clave")
         id_temporal = comp.get("id_temporal")
-        es_porcentual = comp.get("es_porcentual", False)
-        if es_porcentual:
-            continue
         if not clave and not id_temporal:
             errores.append(
                 f"Componente {i+1} ('{comp.get('descripcion','')}'): sin clave oficial ni id_temporal"
             )
             continue
+        if not clave and id_temporal:
+            errores.append(
+                f"Componente {i+1} ('{comp.get('descripcion','')}'): id_temporal '{id_temporal}' sin clave oficial asignada (use /resolver)"
+            )
+            continue
         if clave and not resolver_insumo_id(con_canonico, clave, comp.get("tipo")):
             errores.append(
-                f"Componente {i+1} ('{comp.get('descripcion','')}'): clave '{clave}' no existe en canonico_lab.db"
+                f"Componente {i+1} ('{comp.get('descripcion','')}'): clave '{clave}' no existe en la BD canónica"
             )
     return errores

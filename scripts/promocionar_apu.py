@@ -58,8 +58,7 @@ def _validar_ruta_canonica(ruta: str) -> str:
         raise ValueError(f"La ruta debe terminar en .db: {ruta}")
     if not os.path.exists(ruta):
         raise FileNotFoundError(f"No se encontro la BD canonica: {ruta}")
-    # Escapar para ATTACH: duplicar apostrofes (unico riesgo en SQLite)
-    return ruta.replace("'", "''")
+    return ruta
 
 
 def promover(
@@ -88,6 +87,11 @@ def promover(
             f"El borrador esta en estado '{borrador['estado']}', no 'aprobado'. No se puede promover."
         )
 
+    if not borrador.get("clave_concepto"):
+        raise ValueError(
+            "El borrador no tiene clave_concepto. Ejecute /apu con clave PRE-XXXX o regenere el borrador."
+        )
+
     # 2. Verificacion pre-promocion (hook): estado, claves contra produccion e insumos pendientes
     from src.apu_hooks import HooksApu
     pre = HooksApu(sesion_id="promocion").verificar_pre_promocion(
@@ -98,6 +102,7 @@ def promover(
             "Verificacion pre-promocion fallo:\n"
             + "\n".join(f"  - {e}" for e in pre["errores"])
         )
+    advertencias = list(pre.get("advertencias") or [])
 
     payload = json.loads(borrador["payload_json"])
 
@@ -124,41 +129,43 @@ def promover(
         con_lab.execute("BEGIN")
 
         try:
-            # 4a. Insertar concepto (o ignorar si ya existe)
-            con_lab.execute(
-                """
-                INSERT OR IGNORE INTO produccion.conceptos
-                (clave, descripcion, unidad, paquete, nivel_1, nivel_2, nivel_3, nivel_4,
-                 aplicacion, procedencia, moneda, region, activo, notas, creado_en, actualizado_en)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
-                """,
-                (
-                    _clean_param(borrador.get("clave_concepto")),
-                    _clean_param(borrador.get("concepto")),
-                    _clean_param(borrador.get("unidad")),
-                    _clean_param(payload.get("paquete") or borrador.get("paquete") or ""),
-                    _clean_param(payload.get("nivel_1") or ""),
-                    _clean_param(payload.get("nivel_2") or ""),
-                    _clean_param(payload.get("nivel_3") or ""),
-                    _clean_param(payload.get("nivel_4") or ""),
-                    _clean_param(payload.get("aplicacion") or borrador.get("aplicacion") or "general"),
-                    _clean_param(payload.get("procedencia") or borrador.get("procedencia") or "manual"),
-                    moneda,
-                    region,
-                    1,
-                    _clean_param(borrador.get("notas") or ""),
-                ),
-            )
-
-            # 4b. Obtener concepto_id (ya sea recien insertado o existente)
+            # 4a. Resolver concepto: usar el existente o insertarlo (clave nueva PRE-XXXX)
+            clave_concepto = _clean_param(borrador.get("clave_concepto"))
             cur = con_lab.execute(
                 "SELECT id FROM produccion.conceptos WHERE clave = ?",
-                (borrador.get("clave_concepto"),),
+                (clave_concepto,),
             )
             row = cur.fetchone()
-            if not row:
-                raise ValueError("No se pudo obtener concept_id despues de insertar/buscar")
-            concepto_id_produccion = row["id"]
+            if row:
+                concepto_id_produccion = row["id"]
+            else:
+                cur = con_lab.execute(
+                    """
+                    INSERT INTO produccion.conceptos
+                    (clave, descripcion, unidad, paquete, nivel_1, nivel_2, nivel_3, nivel_4,
+                     aplicacion, procedencia, moneda, region, activo, notas, creado_en, actualizado_en)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                    """,
+                    (
+                        clave_concepto,
+                        _clean_param(borrador.get("concepto")),
+                        _clean_param(borrador.get("unidad")),
+                        _clean_param(payload.get("paquete") or borrador.get("paquete") or ""),
+                        _clean_param(payload.get("nivel_1") or ""),
+                        _clean_param(payload.get("nivel_2") or ""),
+                        _clean_param(payload.get("nivel_3") or ""),
+                        _clean_param(payload.get("nivel_4") or ""),
+                        _clean_param(payload.get("aplicacion") or borrador.get("aplicacion") or "general"),
+                        _clean_param(payload.get("procedencia") or borrador.get("procedencia") or "manual"),
+                        moneda,
+                        region,
+                        1,
+                        _clean_param(borrador.get("notas") or ""),
+                    ),
+                )
+                concepto_id_produccion = cur.lastrowid
+                if not concepto_id_produccion:
+                    raise ValueError("No se pudo obtener concept_id despues de insertar")
 
             # 4c. Deprecar APU vigente anterior (si existe)
             con_lab.execute(
@@ -170,6 +177,13 @@ def promover(
                 (concepto_id_produccion,),
             )
 
+            # 4c-bis. Calcular la siguiente version (UNIQUE(concepto_id, version))
+            cur_ver = con_lab.execute(
+                "SELECT COALESCE(MAX(version), 0) + 1 AS siguiente FROM produccion.apus WHERE concepto_id = ?",
+                (concepto_id_produccion,),
+            )
+            version_nueva = cur_ver.fetchone()["siguiente"]
+
             # 4d. Insertar nuevo APU vigente
             cur = con_lab.execute(
                 """
@@ -177,7 +191,7 @@ def promover(
                 (codigo, nombre, concepto_id, version, es_vigente, region, moneda,
                  pct_indirecto_campo, pct_indirecto_oficina, pct_financiamiento, pct_utilidad,
                  fecha_vigencia_desde, notas, creado_en)
-                VALUES (?, ?, ?, 1, 1, ?, ?,
+                VALUES (?, ?, ?, ?, 1, ?, ?,
                         ?, ?, ?, ?,
                         date('now'), ?, datetime('now'))
                 """,
@@ -185,13 +199,14 @@ def promover(
                     _clean_param(borrador.get("borrador_codigo")),
                     _clean_param(borrador.get("concepto")),
                     concepto_id_produccion,
+                    version_nueva,
                     region,
                     moneda,
                     pct_indirecto_campo,
                     pct_indirecto_oficina,
                     pct_financiamiento,
                     pct_utilidad,
-                    _clean_param(borrador.get("notas") or "Promovido desde laboratorio APU"),
+                    _clean_param(payload.get("notas") or borrador.get("notas") or "Promovido desde laboratorio APU"),
                 ),
             )
             apu_id_produccion = cur.lastrowid
@@ -242,24 +257,24 @@ def promover(
                     ),
                 )
 
-            # 4f. Commit
+            # 4f. Marcar borrador como promovido en el laboratorio (misma transaccion)
+            ahora = ahora_iso()
+            con_lab.execute(
+                """
+                UPDATE apu_borrador
+                SET estado = 'promovido', promovido_en = ?, aprobado_por = ?,
+                    promovido_apu_id = ?, actualizado_en = ?
+                WHERE borrador_codigo = ?
+                """,
+                (ahora, aprobado_por, str(apu_id_produccion), ahora, borrador_codigo),
+            )
+
+            # 4g. Commit atomico (produccion + laboratorio)
             con_lab.execute("COMMIT")
 
         except Exception:
             con_lab.execute("ROLLBACK")
             raise
-
-        # 5. Marcar borrador como promovido en laboratorio (fuera de transaccion de produccion)
-        ahora = ahora_iso()
-        con_lab.execute(
-            """
-            UPDATE apu_borrador
-            SET estado = 'promovido', promovido_en = ?, aprobado_por = ?, actualizado_en = ?
-            WHERE borrador_codigo = ?
-            """,
-            (ahora, aprobado_por, ahora, borrador_codigo),
-        )
-        con_lab.commit()
 
         # A-02: registrar evento de promoción en bitácora de eventos
         try:
@@ -286,12 +301,14 @@ def promover(
             "borrador_codigo": borrador_codigo,
             "concepto_id_produccion": concepto_id_produccion,
             "apu_id_produccion": apu_id_produccion,
+            "version": version_nueva,
             "componentes_insertados": len(componentes),
             "aprobado_por": aprobado_por,
             "promovido_en": ahora,
             "ruta_canonica": ruta_canonica,
             "region": region,
             "moneda": moneda,
+            "advertencias": advertencias,
         }
     finally:
         try:
@@ -371,6 +388,8 @@ def main() -> None:
         print(f"     Aprobado por:    {resultado['aprobado_por']}")
         print(f"     Region:          {resultado['region']}")
         print(f"     Ruta:            {resultado['ruta_canonica']}")
+        for adv in resultado.get("advertencias", []):
+            print(f"     [ADVERTENCIA] {adv}")
     except Exception as e:
         print(f"[ERROR] {e}")
         sys.exit(1)

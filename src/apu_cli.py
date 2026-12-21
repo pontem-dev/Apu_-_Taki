@@ -29,6 +29,13 @@ from typing import Optional
 # Permitir ejecutar como `python src\apu_cli.py` sin fallar al importar src.*
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+# Evitar UnicodeEncodeError en consolas Windows cp1252 / salida redirigida
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
@@ -48,16 +55,14 @@ from src.apu_repository import (
     obtener_borrador_por_codigo,
     listar_correcciones,
     listar_eventos_borrador,
+    listar_insumos_pendientes,
+    resolver_insumo_pendiente,
     actualizar_estado_borrador,
     registrar_evento,
     LAB_DIR,
 )
 from src.apu_excel import exportar_borrador_a_excel, importar_excel_revisado
-from src.llm_3 import (
-    buscar_clave_por_descripcion,
-    buscar_cuadrilla_por_nombre,
-    buscar_equipo_por_nombre,
-)
+from src.llm_3 import buscar_clave_por_descripcion
 
 console = Console()
 
@@ -256,8 +261,8 @@ def banner_inicio(config: dict) -> None:
 def main() -> None:
     config = cargar_config()
     if not config["api_key"]:
-        console.print("[bold red]ERROR:[/bold red] Falta PONTEM_API_KEY. Configúrala en .env, .secrets/ o variable de entorno.")
-        console.print("Ejemplo: setx PONTEM_API_KEY \"tu_clave_aqui\"")
+        console.print("[bold red]ERROR:[/bold red] Falta PONTEM_API_KEY en .secrets/.env.")
+        console.print(r"Crea C:\Pontem_dev\PU_LAB\.secrets\.env con PONTEM_API_KEY=tu_clave")
         return
 
     sesion = SesionCLI(config)
@@ -447,6 +452,71 @@ def main() -> None:
                     console.print(f"[red]✗ Error registrando revisión: {e}[/red]")
                 continue
 
+            elif comando == "/pendientes":
+                codigo = argumento or sesion.borrador_actual_codigo
+                datos = obtener_borrador_por_codigo(codigo) if codigo else None
+                pendientes = listar_insumos_pendientes(
+                    borrador_id=datos["id"] if datos else None
+                )
+                if not pendientes:
+                    console.print("[green]No hay insumos pendientes.[/green]")
+                    continue
+                t_pend = Table(
+                    title=f"Insumos pendientes{f' — {codigo}' if codigo else ''}",
+                    show_header=True,
+                    header_style="bold yellow",
+                )
+                t_pend.add_column("id_temporal", width=30)
+                t_pend.add_column("Tipo", width=12)
+                t_pend.add_column("Unidad", width=8)
+                t_pend.add_column("Descripción")
+                for p in pendientes:
+                    t_pend.add_row(
+                        str(p.get("id_temporal") or ""),
+                        str(p.get("tipo") or ""),
+                        str(p.get("unidad") or ""),
+                        str(p.get("descripcion") or "")[:80],
+                    )
+                console.print(t_pend)
+                console.print(
+                    "[dim]Resuelve con: /resolver <id_temporal> <clave_oficial>[/dim]"
+                )
+                continue
+
+            elif comando == "/resolver":
+                partes = argumento.split()
+                if len(partes) != 2:
+                    console.print("[red]Uso: /resolver <id_temporal> <clave_oficial>[/red]")
+                    continue
+                id_temporal, clave_oficial = partes[0], partes[1]
+                try:
+                    res = resolver_insumo_pendiente(id_temporal, clave_oficial)
+                    console.print(
+                        f"[green]✓ Insumo {id_temporal} → {clave_oficial} "
+                        f"({res['estado']})[/green]"
+                    )
+                    if sesion.borrador_actual_codigo:
+                        datos = obtener_borrador_por_codigo(sesion.borrador_actual_codigo)
+                        if datos:
+                            sesion.borrador_actual_payload = json.loads(datos["payload_json"])
+                            try:
+                                registrar_evento(
+                                    evento="revision",
+                                    actor="ingeniero",
+                                    borrador_id=datos.get("id"),
+                                    borrador_codigo=sesion.borrador_actual_codigo,
+                                    sesion_id=sesion.sesion_id,
+                                    detalle={
+                                        "id_temporal": id_temporal,
+                                        "clave_oficial": clave_oficial,
+                                    },
+                                )
+                            except Exception:
+                                pass
+                except Exception as e:
+                    console.print(f"[red]✗ Error resolviendo insumo: {e}[/red]")
+                continue
+
             elif comando == "/lista":
                 borradores = listar_borradores()
                 console.print(render_borradores_lista(borradores))
@@ -480,6 +550,8 @@ def main() -> None:
                     ("/exportar [archivo.xlsx]", "Exportar borrador activo a Excel"),
                     ("/importar <archivo.xlsx>", "Importar Excel revisado y registrar deltas"),
                     ("/review <tipo_delta> <campo> [comentario]", "Registrar corrección humana sobre el borrador activo"),
+                    ("/pendientes [código]", "Listar insumos pendientes de asignar clave oficial"),
+                    ("/resolver <id_temporal> <clave>", "Asignar clave oficial a un insumo pendiente del borrador"),
                     ("/validar [código]", "Ejecutar validación/guardrails sobre un borrador"),
                     ("/estado [código]", "Ver estado detallado y eventos de un borrador"),
                     ("/aprobar", "Aprobar borrador activo (requiere revisado_por y aprobado_por)"),
@@ -749,6 +821,8 @@ def main() -> None:
                     console.print(f"  APU ID:      {resultado['apu_id_produccion']}")
                     console.print(f"  Componentes: {resultado['componentes_insertados']}")
                     console.print(f"  Region:      {resultado['region']}")
+                    for adv in resultado.get("advertencias", []):
+                        console.print(f"  [yellow]Advertencia: {adv}[/yellow]")
                 except Exception as e:
                     console.print(f"[red]✗ Error promoviendo: {e}[/red]")
                 continue

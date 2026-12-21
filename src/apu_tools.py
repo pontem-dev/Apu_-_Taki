@@ -24,6 +24,7 @@ from src.apu_repository import (
     filtrar_por_texto,
     registrar_bitacora,
     registrar_insumo_pendiente,
+    generar_id_temporal_pendiente,
 )
 
 # Presupuesto de herramientas (se respeta en el builder)
@@ -157,6 +158,7 @@ class HerramientasApu:
             "total": len(resultados),
             "resultados": resultados[:12],
             "claves_autorizadas": sorted(self.claves_autorizadas),
+            "presupuesto": self.presupuesto_disponible(),
         }
 
     # ------------------------------------------------------------------
@@ -170,7 +172,9 @@ class HerramientasApu:
                 "mensaje": f"Límite de {LIMITE_PROPUESTAS_NUEVAS} propuestas nuevas alcanzado.",
             }
 
-        id_temporal = f"tmp-{self.sesion_id}-{self.contador_propuestas + 1:03d}"
+        id_temporal = generar_id_temporal_pendiente(
+            self.sesion_id, self.contador_propuestas + 1
+        )
         registrar_insumo_pendiente(
             id_temporal=id_temporal,
             sesion_id=self.sesion_id,
