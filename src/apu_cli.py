@@ -542,26 +542,22 @@ def main() -> None:
                 if not sesion.borrador_actual_codigo:
                     console.print("[red]No hay borrador activo. Usa /apu o /ver primero.[/red]")
                     continue
+                from scripts.promocionar_apu import promover as _promover
                 aprobado_por = input("Aprobado por (nombre): ").strip() or "ingeniero"
                 confirmar = input(f"¿Promover {sesion.borrador_actual_codigo} a costos_canonico.db? (s/N): ").strip().lower()
                 if confirmar != "s":
                     console.print("[yellow]Promoción cancelada.[/yellow]")
                     continue
-                # Aquí se ejecutaría sql/promocion_apu.sql; por ahora marcamos como promovido en laboratorio
                 try:
-                    from src.apu_hooks import HooksApu
-                    hooks = HooksApu(sesion_id=sesion.sesion_id)
-                    # Necesitamos el borrador_id
-                    datos = obtener_borrador_por_codigo(sesion.borrador_actual_codigo)
-                    if datos:
-                        resultado = hooks.ejecutar_promocion(
-                            borrador_codigo=sesion.borrador_actual_codigo,
-                            aprobado_por=aprobado_por,
-                        )
-                        console.print(f"[green]✓ Marcado como promovido en laboratorio_apu.db[/green]")
-                        console.print("[yellow]Nota: La escritura real en costos_canonico.db requiere ejecutar sql/promocion_apu.sql o scripts/promocionar_apu.py.[/yellow]")
-                    else:
-                        console.print("[red]Borrador no encontrado en BD de laboratorio.[/red]")
+                    resultado = _promover(
+                        borrador_codigo=sesion.borrador_actual_codigo,
+                        aprobado_por=aprobado_por,
+                    )
+                    console.print(f"[green]✓ APU promovido a producción[/green]")
+                    console.print(f"  Concepto ID: {resultado['concepto_id_produccion']}")
+                    console.print(f"  APU ID:      {resultado['apu_id_produccion']}")
+                    console.print(f"  Componentes: {resultado['componentes_insertados']}")
+                    console.print(f"  Region:      {resultado['region']}")
                 except Exception as e:
                     console.print(f"[red]✗ Error promoviendo: {e}[/red]")
                 continue
