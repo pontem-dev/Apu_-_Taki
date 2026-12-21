@@ -1,7 +1,7 @@
 # BACKLOG — Laboratorio APU (PU_LAB)
 
-> Fecha: 20/12/2026  
-> Último commit: `5390fec`  
+> Fecha: 21/12/2026  
+> Último commit: `423a383`  
 > Ramas: `main`
 
 ---
@@ -18,31 +18,25 @@
 
 ---
 
+## 0. Items corregidos
+
+| # | Archivo | Corrección | Commit |
+|---|---------|-----------|--------|
+| 4.68/4.71 | `apu_repository.py` | `_construir_like_flexible` devuelve `list[str]` siempre (NUNCA `str`). `filtrar_por_texto` maneja tokens vacíos sin romper búsquedas | `5390fec` |
+| 1.1/4.15 | `apu_models.py`, `apu_repository.py`, `apu_builder.py` | `proveedor_llm` y `modelo_llm` NOT NULL alineados en SQL, modelo Pydantic e INSERT | `5390fec` |
+| 4.35 | `apu_repository.py` | `buscar_apu_similar_por_concepto` ya NO devuelve precios al LLM (solo estructura) | `5390fec` |
+| 4.6 | `apu_builder.py` | `_llamar_con_tools` implementa bucle de function calling con `tools` en payload. ✅ **Corregido** | `423a383` |
+| 4.46 | `apu_builder.py` | Bucle de `tool_calls` con hasta 12 iteraciones. LLM puede invocar herramientas. ✅ **Corregido** | `423a383` |
+| 4.73 | `apu_tools.py` | `claves_autorizadas` se llena durante las llamadas a `buscar_insumo` vía tool_calls. ✅ **Corregido** | `423a383` |
+| 4.5 | `apu_builder.py` | Ya no se llena `context_catalogo` previamente. El LLM obtiene datos via tools. ✅ **Corregido** | `423a383` |
+| 4.76/4.77 | `apu_hooks.py`, `apu_builder.py` | Presupuesto efectivo: tras 8 tools, se fuerza JSON final sin tools. ✅ **Corregido** | `423a383` |
+| 4.81 | `apu_tools.py` | `BuscarInsumoArgs`, etc. ahora se construyen desde el bucle de tool_calls. ✅ **Corregido** | `423a383` |
+| 4.10 | `apu_cli.py` | → ver 1.3 (pendiente) | - |
+| 4.11 | `apu_hooks.py` | → ver 1.3 (pendiente) | - |
+
+---
+
 ## 1. Bugs confirmados (pendientes de corregir)
-
-### 1.1 Function calling — El agente no es agente
-
-| # | Prioridad | Archivo | Problema |
-|---|-----------|---------|----------|
-| 4.6 | 🔴 | `apu_builder.py` | `_llamar_llm` no envía `tools` en el payload; el LLM no puede invocar `buscar_insumo`, `proponer_insumo_nuevo`, `consultar_referencia_tecnica` |
-| 4.46 | 🔴 | `apu_builder.py` | No hay bucle de `tool_calls` (single-shot, no agente). Sin function calling el LLM responde "a ciegas" |
-| 4.73 | 🔴 | `apu_tools.py` | `claves_autorizadas` siempre vacío porque el LLM nunca llama `buscar_insumo` → guardrails bloquean todos los componentes con clave |
-
-**Solución:** Convertir `_llamar_llm` en bucle con `tools` en el payload (formato OpenAI), ejecutar tool_calls, devolver resultado como `role: "tool"`, y continuar hasta que el LLM devuelva JSON final o se agote presupuesto.
-
----
-
-### 1.2 RAG de similitud no implementado
-
-| # | Prioridad | Archivo | Problema |
-|---|-----------|---------|----------|
-| 4.33 | 🟡 | `apu_builder.py` | `base_similar_id` existe como parámetro pero nunca se usa para nada real |
-| 4.34 | 🟡 | `apu_builder.py` | `apus_similares.csv` se genera pero nadie lo consume; no hay RAG de similitud |
-| 4.5 | 🔴 | `apu_builder.py` | `contexto_catalogo` siempre vacío `{"insumos": [], "cuadrillas": [], "equipos": []}`. El LLM no ve el catálogo |
-
-**Solución:** El function calling (1.1) resuelve 4.5 automáticamente. Para 4.33/4.34: cargar `apus_similares.csv` o usar `v_rendimientos_concepto` para encontrar análogos antes del LLM.
-
----
 
 ### 1.3 Promoción a SQL canónica no segura
 
@@ -57,6 +51,7 @@
 | 4.10 | 🔴 | `apu_cli.py` | `/promover` solo marca estado en laboratorio, **no escribe en producción**. Falsa promoción |
 | 4.11 | 🔴 | `apu_hooks.py` | `verificar_pre_promocion` existe pero nunca se llama antes de `ejecutar_promocion` |
 | 4.57 | 🟡 | `apu_hooks.py` | `verificar_pre_promocion` valida claves contra clon, no contra producción |
+| 2.7 | 🟡 | `promocion_apu.sql`, `scripts/promocionar_apu.py` | `region` y `moneda` hardcodeadas a 'CHIHUAHUA' y 'MXN'. Deberían ser configurables |
 
 **Solución:** Reescribir `promocion_apu.sql` como lógica Python en `scripts/promocionar_apu.py` con transacción explícita, `ATTACH` seguro, verificación de estado `aprobado`, deprecación del APU vigente anterior, y parámetros de región/indirectos desde configuración. Llamar `verificar_pre_promocion` antes de promover.
 
@@ -83,14 +78,12 @@
 
 ---
 
-### 1.6 Guardrails de presupuesto muertos
+### 1.6 Guardrails de presupuesto muertos (parcial)
 
 | # | Prioridad | Archivo | Problema |
 |---|-----------|---------|----------|
-| 4.76 | 🟡 | `apu_hooks.py`, `apu_tools.py` | `before_tool`/`after_tool` nunca se llaman desde ningún lado. Los límites de presupuesto no se enforcean |
-| 4.77 | 🟡 | `apu_hooks.py` | Código muerto: `before_tool`, `after_tool` no se ejecutan |
-
-**Solución:** Llamar `before_tool` desde el bucle de function calling (1.1) antes de ejecutar cada tool.
+| 4.76/4.77 | ✅ | `apu_hooks.py`, `apu_tools.py` | **Corregido en `423a383`**: el bucle de tool_calls enforcea el presupuesto directamente (tras 8 tools, fuerza JSON final sin tools). Los hooks `before_tool`/`after_tool` siguen sin llamarse pero están redundantes. |
+| - | 🟢 | `apu_hooks.py` | Decidir si eliminar `before_tool`/`after_tool` por código muerto o mantenerlos para futura expansión |
 
 ---
 
@@ -112,6 +105,17 @@
 | 4.30 | 🟡 | `apu_cli.py` | `/aprobar` no verifica que el borrador tenga `payload_json` válido ni que haya pasado guardrails |
 
 **Solución:** Llamar `validar_borrador_existente` antes de aprobar. Verificar que no haya bloqueos.
+
+---
+
+### 1.9 RAG de similitud no implementado
+
+| # | Prioridad | Archivo | Problema |
+|---|-----------|---------|----------|
+| 4.33 | 🟡 | `apu_builder.py` | `base_similar_id` existe como parámetro pero nunca se usa para nada real |
+| 4.34 | 🟡 | `apu_builder.py` | `apus_similares.csv` se genera pero nadie lo consume; no hay RAG de similitud |
+
+**Solución:** Cargar `apus_similares.csv` o usar `v_rendimientos_concepto` para encontrar análogos antes del LLM. Pasar APU similar en el prompt inicial.
 
 ---
 
@@ -154,11 +158,40 @@
 
 ## 3. Bugs menores y limpieza
 
-### 3.1 Imports muertos
+### 3.1 Diff real no implementado (CLI + hooks)
+
+| # | Prioridad | Archivo | Problema |
+|---|-----------|---------|----------|
+| 4.29 | 🟢 | `apu_cli.py` | `/diff` no lee `apu_correccion`. Siempre muestra "pendiente". Falso diff |
+| 4.54 | 🟢 | `apu_excel.py` | `importar_excel_revisado` no valida que el Excel tenga las columnas esperadas |
+
+### 3.2 Importación Excel frágil
+
+| # | Prioridad | Archivo | Problema |
+|---|-----------|---------|----------|
+| 4.54 | 🟢 | `apu_excel.py` | `importar_excel_revisado` no valida columnas esperadas |
+
+### 3.3 Bugs latentes
+
+| # | Archivo | Bug |
+|---|---------|-----|
+| 4.90 | `apu_guardrails.py` | `Optional` no importado. `from __future__ import annotations` lo salva en runtime, pero `get_type_hints()` revienta |
+| 4.16 | `apu_repository.py`, `apu_hooks.py` | Rutas de BD inconsistentes: el laboratorio usa `canonico_lab.db`, la verificación de promoción usa `costos_canonico.db` (producción) hardcodeada |
+| 4.26 | `apu_cli.py` | `cargar_config()` solo lee `.secrets/.env`. Docstring dice que también lee variables del sistema, pero no es cierto |
+| 4.48 | `apu_builder.py` | No se registra el prompt enviado ni la respuesta cruda del LLM en `llm_bitacora`. Trazabilidad incompleta |
+| 4.47 | `apu_builder.py` | `_llamar_con_tools` reintenta en errores no recuperables (401/403). Debería abortar inmediatamente |
+
+### 3.4 Código muerto
+
+| # | Archivo | Código |
+|---|---------|--------|
+| 4.79 | `apu_hooks.py` | `verificar_pre_promocion()` — nunca se llama |
+| 4.78 | `apu_hooks.py` | `review()` — el CLI no tiene `/review` |
+
+### 3.5 Imports muertos
 
 | # | Archivo | Imports sin usar |
 |---|---------|-----------------|
-| 4.1 | `apu_builder.py` | `ComandoSLASH` |
 | 4.7 | `apu_cli.py` | `validar_clave_existe` (de `llm_3`) |
 | 4.8 | `apu_cli.py` | `ComandoSLASH` |
 | 4.9 | `apu_cli.py` | `conectar_laboratorio`, `ahora_iso` |
@@ -174,27 +207,7 @@
 | 4.83 | `apu_models.py` | `ComandoSLASH` |
 | 4.84 | `apu_models.py` | `CalidadDato`, `FamiliaPerfil`, `ProcesoAcero` |
 
-### 3.2 Código muerto
-
-| # | Archivo | Código |
-|---|---------|--------|
-| 4.77 | `apu_hooks.py` | `before_tool()`, `after_tool()` — nunca se llaman |
-| 4.78 | `apu_hooks.py` | `review()` — el CLI no tiene `/review` |
-| 4.79 | `apu_hooks.py` | `verificar_pre_promocion()` — nunca se llama |
-| 4.80 | `apu_cli.py` | `validar_borrador_existente` — no se llama desde el CLI |
-| 4.81 | `apu_tools.py` | `BuscarInsumoArgs`, `ProponerInsumoNuevoArgs`, `ConsultarReferenciaTecnicaArgs` — nunca se construyen desde el LLM (no hay function calling) |
-| 4.82 | `apu_repository.py` | `InsumoPendienteDB`, `LlmBitacoraDB`, `ApuCorreccionDB` — importados pero no usados |
-
-### 3.3 Bugs latentes
-
-| # | Archivo | Bug |
-|---|---------|-----|
-| 4.68 | `apu_repository.py` | ✅ **Corregido** |
-| 4.90 | `apu_guardrails.py` | `Optional` no importado. `from __future__ import annotations` lo salva en runtime, pero `get_type_hints()` revienta |
-| 4.16 | `apu_repository.py`, `apu_hooks.py` | Rutas de BD inconsistentes: el laboratorio usa `canonico_lab.db`, la verificación de promoción usa `costos_canonico.db` (producción) hardcodeada |
-| 4.26 | `apu_cli.py` | `cargar_config()` solo lee `.secrets/.env`. Docstring dice que también lee variables del sistema, pero no es cierto |
-
-### 3.4 Cosméticos
+### 3.6 Cosméticos
 
 | # | Archivo | Detalle |
 |---|---------|---------|
@@ -202,6 +215,7 @@
 | 4.23 | `apu_cli.py` | Regex de clave no acepta formatos como `CUAD-01` (2 dígitos) |
 | 4.27 | `apu_cli.py` | Banner no menciona `/ayuda` |
 | 4.53 | `apu_models.py` | `BorradorAPU` no tiene `borrador_codigo` en el payload, solo en nombre de archivo |
+| 4.24 | `apu_cli.py` | Separación de unidad por último token (frágil: "muro m2" se rompe) |
 
 ---
 
@@ -209,13 +223,14 @@
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| 🔴 Crítico | 9 | Function calling, promoción no segura, bitácora duplicada, consultar_referencia_tecnica revienta |
-| 🟡 Alto | 12 | RAG similitud, anti-outliers, guardrails de presupuesto, aprobar sin validación |
-| 🟢 Medio | 18 | Comandos CLI faltantes, imports/código muerto, coherencia de validación, Excel |
+| ✅ Corregido | 10 | Function calling, fuga precios, LIKE flexible, proveedor_llm, presupuesto |
+| 🔴 Crítico | 7 | Promoción no segura (9 items), bitácora duplicada, consultar_referencia_tecnica revienta |
+| 🟡 Alto | 6 | RAG similitud, anti-outliers, aprobar sin validación, coherencia promoción |
+| 🟢 Medio | 15 | Comandos CLI faltantes, imports/código muerto, coherencia guardrails, Excel, diff |
 | ⚪ Bajo | 6 | Cosméticos, tipografías, banner |
 
-**Total pendientes: ~45 items**
+**Total pendientes: ~34 items**
 
 ---
 
-*Documento generado para el laboratorio PU_LAB · C:\Pontem_dev\PU_LAB\docs\BACKLOG.md · 2026-12-20*
+*Documento generado para el laboratorio PU_LAB · C:\Pontem_dev\PU_LAB\docs\BACKLOG.md · Actualizado: 21/12/2026*
