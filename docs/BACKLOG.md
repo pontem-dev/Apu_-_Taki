@@ -46,7 +46,12 @@
 | 4.90 | `apu_guardrails.py` | Import `Optional` agregado (antes faltaba) | `d410682` |
 | 4.59/4.30 | `apu_builder.py` | `aprobar_borrador` valida payload y guardrails (`validar_borrador_existente`) antes de aprobar; rechaza borradores con bloqueos o payload inválido. `validar_borrador_existente` reconstruye claves autorizadas contra canónico y temporales de la sesión | `947b7e3` |
 | 4.33/4.34 | `apu_repository.py`, `apu_builder.py` | RAG de similitud: `buscar_apus_similares()` consume `apus_similares.csv` (solo columnas no financieras); `obtener_estructura_apu_similar()` devuelve componentes sin precios. `base_similar_id` se asigna del top RAG y se pasa en el prompt inicial | `4abeaf2` |
-| A-03/A-04 | `scripts/promocionar_apu.py`, `apu_models.py` | `apu_lineas` no existe en `laboratorio_apu.db`; CHECK de `cantidad > 0` / `rendimiento > 0` aplicado en la frontera de promoción revalidando con Pydantic `BorradorAPU` antes de escribir en producción | pendiente commit |
+| A-03/A-04 | `scripts/promocionar_apu.py`, `apu_models.py` | `apu_lineas` no existe en `laboratorio_apu.db`; CHECK de `cantidad > 0` / `rendimiento > 0` aplicado en la frontera de promoción revalidando con Pydantic `BorradorAPU` antes de escribir en producción | `1863711` |
+| 4.50/4.51/4.64/4.80/4.78 | `apu_cli.py` | Nuevos comandos: `/cancelar`, `/rechazar [motivo]`, `/estado [código]`, `/nuevo`, `/validar [código]`, `/review <tipo_delta> <campo> [comentario]` | pendiente commit |
+| 4.29 | `apu_cli.py`, `apu_repository.py` | `/diff` real: lee `apu_correccion` vía `listar_correcciones()` y muestra IA vs humano | pendiente commit |
+| - | `apu_cli.py` | `/ref` ahora usa `consultar_referencia_tecnica` real (antes placeholder) | pendiente commit |
+| 4.7/4.8/4.9/4.85/4.86 | `apu_cli.py` | Imports muertos eliminados (`os`, `Live`, `Text`, `Columns`, `ComandoSLASH`, `conectar_laboratorio`, `ahora_iso`, `validar_clave_existe`) | pendiente commit |
+| 4.27 | `apu_cli.py` | Banner menciona `/ayuda` | pendiente commit |
 
 ---
 
@@ -135,15 +140,15 @@
 
 ## 2. Funcionalidad faltante
 
-### 2.1 Comandos CLI
+### 2.1 Comandos CLI ✅ CORREGIDO
 
 | # | Prioridad | Archivo | Funcionalidad |
 |---|-----------|---------|---------------|
-| 4.50 | 🟢 | `apu_cli.py` | No hay `/cancelar` ni `/rechazar`. El estado `rechazado` existe en SQL pero no se puede alcanzar |
-| 4.51 | 🟢 | `apu_cli.py` | No hay `/estado <codigo>` para ver estado detallado de un borrador |
-| 4.64 | 🟢 | `apu_cli.py` | No hay `/nuevo` para limpiar el borrador activo y empezar de cero |
-| 4.80 | 🟢 | `apu_cli.py` | No hay `/validar` que ejecute `validar_borrador_existente` |
-| 4.78 | 🟢 | `apu_hooks.py` | No hay `/review`. El hook `review` existe pero nunca se llama |
+| 4.50 | ✅ | `apu_cli.py` | `/cancelar` desactiva el borrador activo; `/rechazar [motivo]` marca estado `rechazado` y registra evento |
+| 4.51 | ✅ | `apu_cli.py` | `/estado [código]` muestra estado detallado y eventos del borrador |
+| 4.64 | ✅ | `apu_cli.py` | `/nuevo` limpia borrador activo, stream y sesión |
+| 4.80 | ✅ | `apu_cli.py` | `/validar [código]` ejecuta `validar_borrador_existente` |
+| 4.78 | ✅ | `apu_cli.py` | `/review <tipo_delta> <campo> [comentario]` llama al hook `review` |
 
 ### 2.2 UX del CLI
 
@@ -207,18 +212,18 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 |-----------|-------|-------------------|
 | 🔴 Crítico | 0 pendientes (1.3, 1.4, 1.5 ✅) | — |
 | 🟡 Alto | 0 pendientes ✅ | — |
-| 🟢 Medio | 19 (CLI, Excel, coherencia, imports) | Diff > Comandos > Excel > Imports |
-| ⚪ Bajo | 6 (Cosméticos) | Cuando sobre tiempo |
+| 🟢 Medio | ~12 (UX, Excel, coherencia, imports) | Excel > coherencia guardrails > UX > imports |
+| ⚪ Bajo | ~4 (Cosméticos) | Cuando sobre tiempo |
 
 ---
 
 ## 3. Bugs menores y limpieza
 
-### 3.1 Diff real no implementado (CLI + hooks)
+### 3.1 Diff real no implementado ✅ CORREGIDO
 
 | # | Prioridad | Archivo | Problema |
 |---|-----------|---------|----------|
-| 4.29 | 🟢 | `apu_cli.py` | `/diff` no lee `apu_correccion`. Siempre muestra "pendiente". Falso diff |
+| 4.29 | ✅ | `apu_cli.py`, `apu_repository.py` | `/diff` lee `apu_correccion` mediante `listar_correcciones()` y muestra IA vs humano |
 | 4.54 | 🟢 | `apu_excel.py` | `importar_excel_revisado` no valida que el Excel tenga las columnas esperadas |
 
 ### 3.2 Importación Excel frágil
@@ -248,11 +253,11 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | # | Archivo | Imports sin usar |
 |---|---------|-----------------|
-| 4.7 | `apu_cli.py` | `validar_clave_existe` (de `llm_3`) |
-| 4.8 | `apu_cli.py` | `ComandoSLASH` |
-| 4.9 | `apu_cli.py` | `conectar_laboratorio`, `ahora_iso` |
-| 4.85 | `apu_cli.py` | `Live`, `Columns`, `Text` (de `rich`) |
-| 4.86 | `apu_cli.py` | `os` |
+| 4.7 | `apu_cli.py` | ✅ `validar_clave_existe` eliminado |
+| 4.8 | `apu_cli.py` | ✅ `ComandoSLASH` eliminado |
+| 4.9 | `apu_cli.py` | ✅ `conectar_laboratorio`, `ahora_iso` eliminados |
+| 4.85 | `apu_cli.py` | ✅ `Live`, `Columns`, `Text` eliminados |
+| 4.86 | `apu_cli.py` | ✅ `os` eliminado |
 | 4.87 | `apu_builder.py` | `re` |
 | 4.89 | `apu_guardrails.py` | `ComponenteAPU` |
 | 4.91 | `apu_hooks.py` | `ComandoSLASH` |
@@ -269,7 +274,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 |---|---------|---------|
 | 4.21 | `apu_excel.py` | Typo: `"Borrarador APU"` → `"Borrador APU"` |
 | 4.23 | `apu_cli.py` | Regex de clave no acepta formatos como `CUAD-01` (2 dígitos) |
-| 4.27 | `apu_cli.py` | Banner no menciona `/ayuda` |
+| 4.27 | `apu_cli.py` | ✅ Banner menciona `/ayuda` |
 | 4.53 | `apu_models.py` | `BorradorAPU` no tiene `borrador_codigo` en el payload, solo en nombre de archivo |
 | 4.24 | `apu_cli.py` | Separación de unidad por último token (frágil: "muro m2" se rompe) |
 
@@ -279,13 +284,13 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 29 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos, anti-outliers, aprobar con validación, RAG similitud, CHECKs |
+| ✅ Corregido | 41 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos, anti-outliers, aprobar con validación, RAG similitud, CHECKs, comandos CLI, /diff real, imports CLI |
 | 🔴 Crítico | 0 | — |
 | 🟡 Alto | 0 | — (todos los altos corregidos) |
-| 🟢 Medio | 19 | Comandos CLI faltantes, imports/código muerto, coherencia guardrails, Excel, diff |
-| ⚪ Bajo | 6 | Cosméticos, tipografías, banner |
+| 🟢 Medio | ~12 | UX CLI, Excel, coherencia guardrails, imports/código muerto restantes |
+| ⚪ Bajo | ~4 | Cosméticos, typo Excel, regex clave |
 
-**Total pendientes: ~25 items**
+**Total pendientes: ~16 items**
 
 ---
 

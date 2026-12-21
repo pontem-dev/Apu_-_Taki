@@ -478,6 +478,32 @@ def obtener_borrador_por_codigo(codigo: str) -> Optional[dict]:
         con.close()
 
 
+def listar_correcciones(borrador_id: int) -> list[dict]:
+    """Devuelve las correcciones humanas registradas para un borrador (para /diff)."""
+    con = conectar_laboratorio()
+    try:
+        cur = con.execute(
+            "SELECT * FROM apu_correccion WHERE borrador_id = ? ORDER BY creado_en ASC, id ASC",
+            (borrador_id,),
+        )
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        con.close()
+
+
+def listar_eventos_borrador(borrador_id: int) -> list[dict]:
+    """Devuelve la bitácora de eventos humanos de un borrador (para /estado)."""
+    con = conectar_laboratorio()
+    try:
+        cur = con.execute(
+            "SELECT * FROM evento_bitacora WHERE borrador_id = ? ORDER BY creado_en ASC, id ASC",
+            (borrador_id,),
+        )
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        con.close()
+
+
 def actualizar_estado_borrador(
     codigo: str,
     estado: str,

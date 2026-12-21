@@ -20,7 +20,6 @@ Requiere:
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 from datetime import datetime, timezone
@@ -34,9 +33,6 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 from rich.layout import Layout
-from rich.live import Live
-from rich.text import Text
-from rich.columns import Columns
 
 # Intentar importar prompt_toolkit para mejor entrada; si no, input simple
 try:
@@ -47,12 +43,13 @@ except ImportError:
     HAS_PROMPT_TOOLKIT = False
 
 from src.apu_builder import ApuBuilder
-from src.apu_models import ComandoSLASH
 from src.apu_repository import (
-    conectar_laboratorio,
     listar_borradores,
     obtener_borrador_por_codigo,
-    ahora_iso,
+    listar_correcciones,
+    listar_eventos_borrador,
+    actualizar_estado_borrador,
+    registrar_evento,
     LAB_DIR,
 )
 from src.apu_excel import exportar_borrador_a_excel, importar_excel_revisado
@@ -60,7 +57,6 @@ from src.llm_3 import (
     buscar_clave_por_descripcion,
     buscar_cuadrilla_por_nombre,
     buscar_equipo_por_nombre,
-    validar_clave_existe,
 )
 
 console = Console()
@@ -226,6 +222,18 @@ def parsear_comando(texto: str) -> tuple[str, str]:
     return "texto", texto
 
 
+def _asegurar_builder(sesion: SesionCLI) -> ApuBuilder:
+    """Crea el ApuBuilder de la sesión si todavía no existe."""
+    if sesion.builder is None:
+        sesion.builder = ApuBuilder(
+            modelo=sesion.config["modelo"],
+            base_url=sesion.config["base_url"],
+            api_key=sesion.config["api_key"],
+            sesion_id=sesion.sesion_id,
+        )
+    return sesion.builder
+
+
 # ---------------------------------------------------------------------------
 # Bucle principal
 # ---------------------------------------------------------------------------
@@ -239,7 +247,7 @@ def banner_inicio(config: dict) -> None:
         f"Modelo: [magenta]{config['modelo']}[/magenta]\n"
         "Escribe [green]/apu <tu concepto>[/green] para empezar.\n"
         "Ejemplo: [green]/apu muro de tablaroca de 1/2\"[/green]\n"
-        "Escribe [green]/salir[/green] para salir.",
+        "Escribe [green]/salir[/green] para salir · [green]/ayuda[/green] para ver comandos.",
         border_style="cyan",
     ))
     console.print()
@@ -289,6 +297,143 @@ def main() -> None:
                 console.print("[yellow]Saliendo del laboratorio APU...[/yellow]")
                 break
 
+            elif comando == "/nuevo":
+                sesion.borrador_actual_codigo = None
+                sesion.borrador_actual_payload = None
+                sesion.limpiar_stream()
+                sesion.sesion_id = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+                sesion.builder = None
+                console.print("[green]✓ Sesión nueva. Borrador activo limpiado.[/green]")
+                continue
+
+            elif comando == "/cancelar":
+                if not sesion.borrador_actual_codigo:
+                    console.print("[yellow]No hay borrador activo.[/yellow]")
+                    continue
+                codigo = sesion.borrador_actual_codigo
+                sesion.borrador_actual_codigo = None
+                sesion.borrador_actual_payload = None
+                sesion.limpiar_stream()
+                console.print(f"[yellow]Borrador {codigo} desactivado (sin cambiar estado en BD).[/yellow]")
+                continue
+
+            elif comando == "/rechazar":
+                if not sesion.borrador_actual_codigo:
+                    console.print("[red]No hay borrador activo. Usa /apu o /ver primero.[/red]")
+                    continue
+                codigo = sesion.borrador_actual_codigo
+                datos = obtener_borrador_por_codigo(codigo)
+                if not datos:
+                    console.print(f"[red]Borrador no encontrado: {codigo}[/red]")
+                    continue
+                motivo = argumento or input("Motivo del rechazo (opcional): ").strip()
+                actualizar_estado_borrador(codigo, "rechazado")
+                try:
+                    registrar_evento(
+                        evento="rechazo",
+                        actor="ingeniero",
+                        borrador_id=datos.get("id"),
+                        borrador_codigo=codigo,
+                        sesion_id=sesion.sesion_id,
+                        detalle={"motivo": motivo},
+                    )
+                except Exception:
+                    pass
+                sesion.borrador_actual_codigo = None
+                sesion.borrador_actual_payload = None
+                sesion.limpiar_stream()
+                console.print(f"[yellow]✗ Borrador RECHAZADO: {codigo}[/yellow]")
+                continue
+
+            elif comando == "/estado":
+                codigo = argumento or sesion.borrador_actual_codigo
+                if not codigo:
+                    console.print("[red]Uso: /estado <código_borrador>[/red]")
+                    continue
+                datos = obtener_borrador_por_codigo(codigo)
+                if not datos:
+                    console.print(f"[red]Borrador no encontrado: {codigo}[/red]")
+                    continue
+                tabla = Table(title=f"Estado de {codigo}", show_header=False)
+                tabla.add_column("Campo", style="cyan")
+                tabla.add_column("Valor")
+                for campo in [
+                    "borrador_codigo", "concepto", "unidad", "alcance", "estado",
+                    "clave_concepto", "confianza_global", "sesion_id", "proveedor_llm",
+                    "modelo_llm", "revisado_por", "aprobado_por", "creado_en",
+                    "aprobado_en", "promovido_en",
+                ]:
+                    if campo in datos:
+                        valor = datos.get(campo)
+                        tabla.add_row(campo, str(valor if valor is not None else "—"))
+                console.print(tabla)
+                eventos = listar_eventos_borrador(datos["id"])
+                if eventos:
+                    t2 = Table(title="Eventos", show_header=True)
+                    t2.add_column("Fecha", width=20)
+                    t2.add_column("Evento", width=14)
+                    t2.add_column("Actor", width=16)
+                    t2.add_column("Detalle")
+                    for e in eventos:
+                        t2.add_row(
+                            str(e.get("creado_en", ""))[:19],
+                            str(e.get("evento", "")),
+                            str(e.get("actor") or ""),
+                            str(e.get("detalle_json") or "")[:60],
+                        )
+                    console.print(t2)
+                continue
+
+            elif comando == "/validar":
+                codigo = argumento or sesion.borrador_actual_codigo
+                if not codigo:
+                    console.print("[red]Uso: /validar [código_borrador][/red]")
+                    continue
+                try:
+                    builder = _asegurar_builder(sesion)
+                    res = builder.validar_borrador_existente(codigo)
+                    color = "green" if res["valido"] else "red"
+                    console.print(
+                        f"[{color}]Validación {codigo}: "
+                        f"{'VÁLIDO' if res['valido'] else 'CON BLOQUEOS'}[/{color}]"
+                    )
+                    for adv in res["advertencias"]:
+                        console.print(f"  [yellow]⚠ {adv}[/yellow]")
+                    for blo in res["bloqueos"]:
+                        console.print(f"  [red]✗ {blo}[/red]")
+                except Exception as e:
+                    console.print(f"[red]✗ Error validando: {e}[/red]")
+                continue
+
+            elif comando == "/review":
+                if not sesion.borrador_actual_codigo:
+                    console.print("[red]No hay borrador activo. Usa /apu o /ver primero.[/red]")
+                    continue
+                partes = argumento.split(" ", 2)
+                if len(partes) < 2:
+                    console.print("[red]Uso: /review <tipo_delta> <campo_o_componente> [comentario][/red]")
+                    continue
+                tipo_delta, campo = partes[0], partes[1]
+                comentario = partes[2] if len(partes) > 2 else None
+                datos = obtener_borrador_por_codigo(sesion.borrador_actual_codigo)
+                if not datos:
+                    console.print("[red]Borrador no encontrado.[/red]")
+                    continue
+                try:
+                    from src.apu_hooks import HooksApu
+                    hooks = HooksApu(sesion_id=sesion.sesion_id, borrador_id=datos["id"])
+                    hooks.review(
+                        borrador_id=datos["id"],
+                        campo_o_componente=campo,
+                        tipo_delta=tipo_delta,
+                        comentario=comentario,
+                        revisado_por="ingeniero",
+                    )
+                    console.print(f"[green]✓ Revisión registrada: {campo} ({tipo_delta})[/green]")
+                except Exception as e:
+                    console.print(f"[red]✗ Error registrando revisión: {e}[/red]")
+                continue
+
             elif comando == "/lista":
                 borradores = listar_borradores()
                 console.print(render_borradores_lista(borradores))
@@ -321,7 +466,13 @@ def main() -> None:
                     ("/diff", "Ver diferencias IA vs revisión humana"),
                     ("/exportar [archivo.xlsx]", "Exportar borrador activo a Excel"),
                     ("/importar <archivo.xlsx>", "Importar Excel revisado y registrar deltas"),
+                    ("/review <tipo_delta> <campo> [comentario]", "Registrar corrección humana sobre el borrador activo"),
+                    ("/validar [código]", "Ejecutar validación/guardrails sobre un borrador"),
+                    ("/estado [código]", "Ver estado detallado y eventos de un borrador"),
                     ("/aprobar", "Aprobar borrador activo (requiere revisado_por y aprobado_por)"),
+                    ("/rechazar [motivo]", "Rechazar el borrador activo"),
+                    ("/cancelar", "Desactivar el borrador activo sin tocar la BD"),
+                    ("/nuevo", "Limpiar borrador activo y empezar sesión nueva"),
                     ("/promover", "Promover borrador aprobado a SQL canónica"),
                     ("/lista", "Listar borradores en laboratorio_apu.db"),
                     ("/ver <código>", "Cargar un borrador existente como activo"),
@@ -437,16 +588,30 @@ def main() -> None:
                     continue
                 tabla_nombre = partes[0]
                 consulta = partes[1]
+                if tabla_nombre not in ("rendimiento_referencia", "consumo_perfil_acero"):
+                    console.print(f"[red]Tabla no reconocida: {tabla_nombre}[/red]")
+                    console.print("Tablas: rendimiento_referencia, consumo_perfil_acero")
+                    continue
                 sesion.limpiar_stream()
                 sesion.agregar_stream(f"> /ref {tabla_nombre} '{consulta}'")
-                if tabla_nombre == "rendimiento_referencia":
-                    res = buscar_clave_por_descripcion(consulta)  # reutiliza búsqueda simple
-                    console.print(f"[yellow]Nota: consulta técnica en {tabla_nombre} requiere laboratorio_apu.db poblado.[/yellow]")
-                elif tabla_nombre == "consumo_perfil_acero":
-                    res = buscar_equipo_por_nombre(consulta)  # placeholder visual
-                    console.print(f"[yellow]Nota: consulta técnica en {tabla_nombre} requiere laboratorio_apu.db poblado.[/yellow]")
-                else:
-                    console.print(f"[red]Tabla no reconocida: {tabla_nombre}[/red]")
+                try:
+                    from src.apu_tools import HerramientasApu
+                    from src.apu_models import ConsultarReferenciaTecnicaArgs
+                    h = HerramientasApu(sesion_id=sesion.sesion_id)
+                    res = h.consultar_referencia_tecnica(
+                        ConsultarReferenciaTecnicaArgs(tabla=tabla_nombre, consulta=consulta)
+                    )
+                    filas_ref = res.get("resultados", [])
+                    if not filas_ref:
+                        console.print(
+                            f"[yellow]Sin resultados en {tabla_nombre}. "
+                            "(La tabla puede no estar poblada en canonico_lab.db)[/yellow]"
+                        )
+                    else:
+                        for fila_ref in filas_ref:
+                            console.print(json.dumps(fila_ref, ensure_ascii=False))
+                except Exception as e:
+                    console.print(f"[red]✗ Error consultando referencia técnica: {e}[/red]")
                 continue
 
             # --- Mostrar matriz ---
@@ -455,25 +620,35 @@ def main() -> None:
                 console.input("Presiona Enter para continuar...")
                 continue
 
-            # --- Ver diffs (placeholder hasta que se implemente revisión humana) ---
+            # --- Ver diffs reales (apu_correccion) ---
             elif comando == "/diff":
-                if not sesion.borrador_actual_payload:
+                if not sesion.borrador_actual_codigo:
                     console.print("[red]No hay borrador activo. Usa /ver o /apu primero.[/red]")
                     continue
-                payload = sesion.borrador_actual_payload
-                tabla = Table(title=f"Diferencias — {sesion.borrador_actual_codigo}", show_header=True, header_style="bold yellow")
-                tabla.add_column("Campo", width=20)
-                tabla.add_column("Valor IA", width=30)
-                tabla.add_column("Valor Humano", width=30)
-                tabla.add_column("Δ", width=8)
-                # Mostrar componentes como diff base (sin humana todavía)
-                for c in payload.get("componentes", []):
-                    clave = c.get("clave") or c.get("id_temporal") or "—"
+                datos = obtener_borrador_por_codigo(sesion.borrador_actual_codigo)
+                if not datos:
+                    console.print("[red]Borrador no encontrado.[/red]")
+                    continue
+                correcciones = listar_correcciones(datos["id"])
+                if not correcciones:
+                    console.print("[yellow]Sin correcciones humanas registradas para este borrador.[/yellow]")
+                    continue
+                tabla = Table(
+                    title=f"Diferencias IA vs humano — {sesion.borrador_actual_codigo}",
+                    show_header=True, header_style="bold yellow",
+                )
+                tabla.add_column("Campo/Componente", width=26)
+                tabla.add_column("Tipo delta", width=16)
+                tabla.add_column("Valor IA", width=26)
+                tabla.add_column("Valor humano", width=26)
+                tabla.add_column("Comentario", width=24)
+                for c in correcciones:
                     tabla.add_row(
-                        f"{c.get('tipo')} / {clave}",
-                        str(c.get("cantidad") or c.get("rendimiento") or "—"),
-                        "—",
-                        "pendiente",
+                        str(c.get("campo_o_componente") or ""),
+                        str(c.get("tipo_delta") or ""),
+                        str(c.get("valor_ia_json") or "—")[:26],
+                        str(c.get("valor_humano_json") or "—")[:26],
+                        str(c.get("comentario") or "")[:24],
                     )
                 console.print(tabla)
                 console.input("Presiona Enter para continuar...")
@@ -526,7 +701,8 @@ def main() -> None:
                 revisado_por = input("Revisado por (nombre): ").strip() or "ingeniero"
                 aprobado_por = input("Aprobado por (nombre): ").strip() or "ingeniero"
                 try:
-                    resultado = sesion.builder.aprobar_borrador(
+                    builder = _asegurar_builder(sesion)
+                    resultado = builder.aprobar_borrador(
                         borrador_codigo=sesion.borrador_actual_codigo,
                         revisado_por=revisado_por,
                         aprobado_por=aprobado_por,
