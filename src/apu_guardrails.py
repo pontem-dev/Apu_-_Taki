@@ -14,6 +14,7 @@ Valida el JSON del LLM antes de persistir:
 
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 
 from src.apu_models import BorradorAPU
@@ -48,6 +49,8 @@ def validar_borrador(
     claves_autorizadas: set[str],
     temporales_sesion: set[str],
     costos_analogos: Optional[dict[str, float]] = None,
+    concepto_esperado: Optional[str] = None,
+    unidad_esperada: Optional[str] = None,
 ) -> dict[str, Any]:
     """
     Ejecuta todos los guardrails sobre un BorradorAPU.
@@ -77,6 +80,41 @@ def validar_borrador(
             bloqueos.append(
                 f"Componente {i+1} ({comp.descripcion}): id_temporal '{comp.id_temporal}' no existe en esta sesión"
             )
+
+    # 1b. 4.43: el borrador debe tener al menos un componente
+    if not borrador.componentes:
+        bloqueos.append("El borrador no tiene componentes; no se puede persistir.")
+
+    # 1c. 4.44: coherencia con el input del usuario (concepto/unidad)
+    if concepto_esperado:
+        tokens_esp = {
+            t for t in re.findall(r"[a-z0-9áéíóúñ]+", concepto_esperado.lower())
+            if len(t) > 2
+        }
+        texto_borrador = (borrador.concepto or "").lower()
+        if tokens_esp and not any(t in texto_borrador for t in tokens_esp):
+            advertencias.append(
+                f"El concepto del borrador ('{borrador.concepto}') no coincide con el solicitado ('{concepto_esperado}')"
+            )
+            requiere_revision_forzado = True
+            confianza_max = min(confianza_max, 0.7)
+    if unidad_esperada and (borrador.unidad or "").strip().lower() != unidad_esperada.strip().lower():
+        advertencias.append(
+            f"La unidad del borrador ('{borrador.unidad}') no coincide con la solicitada ('{unidad_esperada}')"
+        )
+        requiere_revision_forzado = True
+        confianza_max = min(confianza_max, 0.7)
+
+    # 1d. 4.45: coherencia entre confianza_global y confianza de componentes
+    if borrador.componentes:
+        conf_promedio = sum(c.confianza for c in borrador.componentes) / len(borrador.componentes)
+        if borrador.confianza_global > conf_promedio + 0.25:
+            advertencias.append(
+                f"confianza_global ({borrador.confianza_global:.2f}) excede el promedio de componentes "
+                f"({conf_promedio:.2f})"
+            )
+            confianza_max = min(confianza_max, conf_promedio + 0.25)
+            requiere_revision_forzado = True
 
     # 2. Dimensional y modo_cantidad (ya validado por Pydantic, pero rechequeo explícito)
     for i, comp in enumerate(borrador.componentes):

@@ -52,6 +52,10 @@
 | - | `apu_cli.py` | `/ref` ahora usa `consultar_referencia_tecnica` real (antes placeholder) | pendiente commit |
 | 4.7/4.8/4.9/4.85/4.86 | `apu_cli.py` | Imports muertos eliminados (`os`, `Live`, `Text`, `Columns`, `ComandoSLASH`, `conectar_laboratorio`, `ahora_iso`, `validar_clave_existe`) | pendiente commit |
 | 4.27 | `apu_cli.py` | Banner menciona `/ayuda` | pendiente commit |
+| 4.20/4.22/4.55 | `apu_excel.py` | Import pasa borrador a `en_revision`; exporta supuestos/alertas en Resumen y detecta cambios; detecta componentes eliminados (`rechazo_componente`) | pendiente commit |
+| 4.54 | `apu_excel.py` | Valida columnas esperadas de la hoja `Componentes` antes de importar | pendiente commit |
+| 4.43/4.44/4.45 | `apu_guardrails.py` | Bloquea borrador sin componentes; advierte si concepto/unidad no coinciden con el input; advierte si `confianza_global` excede promedio de componentes | pendiente commit |
+| 4.95/4.21 | `apu_excel.py` | Import `Optional` muerto eliminado; typo "Borrarador APU" → "Borrador APU" | pendiente commit |
 
 ---
 
@@ -157,21 +161,21 @@
 | 4.25 | 🟢 | `apu_cli.py` | Layout se reimprime completo en cada iteración. Usar `Live` de Rich para actualización in-place |
 | 4.65 | 🟢 | `apu_cli.py` | `/apu` no muestra el payload completo del borrador. Solo resumen. UX |
 
-### 2.3 Importación/exportación Excel
+### 2.3 Importación/exportación Excel ✅ CORREGIDO
 
 | # | Prioridad | Archivo | Funcionalidad |
 |---|-----------|---------|---------------|
-| 4.20 | 🟢 | `apu_excel.py` | `importar_excel_revisado` no actualiza estado a `en_revision` |
-| 4.22 | 🟢 | `apu_excel.py` | No exporta `supuestos`/`alertas` como columnas estructuradas. Se pierden al reimportar |
-| 4.55 | 🟢 | `apu_excel.py` | No detecta componentes eliminados por humano (`rechazo_componente`) |
+| 4.20 | ✅ | `apu_excel.py` | `importar_excel_revisado` actualiza estado a `en_revision` (si está en `borrador_ia`/`en_revision`) |
+| 4.22 | ✅ | `apu_excel.py` | Supuestos/alertas exportados como filas estructuradas en Resumen; se reimportan y detectan cambios |
+| 4.55 | ✅ | `apu_excel.py` | Detecta componentes eliminados por humano (`rechazo_componente`) |
 
-### 2.4 Coherencia y validación
+### 2.4 Coherencia y validación ✅ CORREGIDO
 
 | # | Prioridad | Archivo | Funcionalidad |
 |---|-----------|---------|---------------|
-| 4.43 | 🟢 | `apu_guardrails.py` | No valida que `componentes` no esté vacío. Borrador vacío pasa guardrails |
-| 4.44 | 🟢 | `apu_guardrails.py` | No valida que `concepto`/`unidad` coincidan con el input del usuario |
-| 4.45 | 🟢 | `apu_guardrails.py` | No valida coherencia entre `confianza_global` y confianza de componentes |
+| 4.43 | ✅ | `apu_guardrails.py` | Bloquea borradores sin componentes |
+| 4.44 | ✅ | `apu_guardrails.py` | Advierte si concepto/unidad no coinciden con el input del usuario |
+| 4.45 | ✅ | `apu_guardrails.py` | Advierte y acota confianza si `confianza_global` excede el promedio de componentes |
 
 ---
 
@@ -212,8 +216,8 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 |-----------|-------|-------------------|
 | 🔴 Crítico | 0 pendientes (1.3, 1.4, 1.5 ✅) | — |
 | 🟡 Alto | 0 pendientes ✅ | — |
-| 🟢 Medio | ~12 (UX, Excel, coherencia, imports) | Excel > coherencia guardrails > UX > imports |
-| ⚪ Bajo | ~4 (Cosméticos) | Cuando sobre tiempo |
+| 🟢 Medio | ~10 (UX, latentes, imports) | Bugs latentes > UX > imports |
+| ⚪ Bajo | ~3 (Cosméticos) | Cuando sobre tiempo |
 
 ---
 
@@ -224,13 +228,13 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 | # | Prioridad | Archivo | Problema |
 |---|-----------|---------|----------|
 | 4.29 | ✅ | `apu_cli.py`, `apu_repository.py` | `/diff` lee `apu_correccion` mediante `listar_correcciones()` y muestra IA vs humano |
-| 4.54 | 🟢 | `apu_excel.py` | `importar_excel_revisado` no valida que el Excel tenga las columnas esperadas |
+| 4.54 | ✅ | `apu_excel.py` | Valida columnas esperadas al importar (ver 2.3) |
 
-### 3.2 Importación Excel frágil
+### 3.2 Importación Excel frágil ✅ CORREGIDO
 
 | # | Prioridad | Archivo | Problema |
 |---|-----------|---------|----------|
-| 4.54 | 🟢 | `apu_excel.py` | `importar_excel_revisado` no valida columnas esperadas |
+| 4.54 | ✅ | `apu_excel.py` | Valida columnas esperadas de la hoja `Componentes` |
 
 ### 3.3 Bugs latentes
 
@@ -263,7 +267,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 | 4.91 | `apu_hooks.py` | `ComandoSLASH` |
 | 4.92 | `apu_hooks.py` | `crear_borrador_db`, `ahora_iso` |
 | 4.93 | `apu_repository.py` | `LlmBitacoraDB`, `ApuCorreccionDB`, `InsumoPendienteDB` |
-| 4.95 | `apu_excel.py` | `Optional` |
+| 4.95 | `apu_excel.py` | ✅ `Optional` eliminado |
 | 4.82 | `apu_models.py` | `LlmBitacoraDB`, `ApuCorreccionDB`, `InsumoPendienteDB` |
 | 4.83 | `apu_models.py` | `ComandoSLASH` |
 | 4.84 | `apu_models.py` | `CalidadDato`, `FamiliaPerfil`, `ProcesoAcero` |
@@ -272,7 +276,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | # | Archivo | Detalle |
 |---|---------|---------|
-| 4.21 | `apu_excel.py` | Typo: `"Borrarador APU"` → `"Borrador APU"` |
+| 4.21 | `apu_excel.py` | ✅ Typo corregido: `"Borrador APU"` |
 | 4.23 | `apu_cli.py` | Regex de clave no acepta formatos como `CUAD-01` (2 dígitos) |
 | 4.27 | `apu_cli.py` | ✅ Banner menciona `/ayuda` |
 | 4.53 | `apu_models.py` | `BorradorAPU` no tiene `borrador_codigo` en el payload, solo en nombre de archivo |
@@ -284,13 +288,13 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 41 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos, anti-outliers, aprobar con validación, RAG similitud, CHECKs, comandos CLI, /diff real, imports CLI |
+| ✅ Corregido | 52 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos, anti-outliers, aprobar con validación, RAG similitud, CHECKs, comandos CLI, /diff real, Excel, coherencia guardrails |
 | 🔴 Crítico | 0 | — |
 | 🟡 Alto | 0 | — (todos los altos corregidos) |
-| 🟢 Medio | ~12 | UX CLI, Excel, coherencia guardrails, imports/código muerto restantes |
-| ⚪ Bajo | ~4 | Cosméticos, typo Excel, regex clave |
+| 🟢 Medio | ~10 | UX CLI, bugs latentes, imports/código muerto restantes |
+| ⚪ Bajo | ~3 | Cosméticos (regex clave, payload borrador_codigo, separación unidad) |
 
-**Total pendientes: ~16 items**
+**Total pendientes: ~13 items**
 
 ---
 

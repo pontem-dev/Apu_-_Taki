@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 try:
     import openpyxl
@@ -50,7 +50,7 @@ def exportar_borrador_a_excel(borrador_codigo: str, salida_xlsx: str) -> str:
     # Hoja 1: Resumen del borrador
     ws1 = wb.active
     ws1.title = "Resumen"
-    ws1["A1"] = "Borrarador APU"
+    ws1["A1"] = "Borrador APU"
     ws1["A1"].font = Font(bold=True, size=14)
     resumen = [
         ("Código", datos["borrador_codigo"]),
@@ -63,6 +63,9 @@ def exportar_borrador_a_excel(borrador_codigo: str, salida_xlsx: str) -> str:
         ("Sesión", datos["sesion_id"]),
         ("Creado", datos["creado_en"]),
         ("Actualizado", datos["actualizado_en"] or ""),
+        # 4.22: supuestos y alertas como filas estructuradas (reimportables)
+        ("Supuestos", " | ".join(str(s) for s in payload.get("supuestos", []))),
+        ("Alertas", " | ".join(str(a) for a in payload.get("alertas", []))),
     ]
     for i, (k, v) in enumerate(resumen, start=3):
         ws1.cell(row=i, column=1, value=k).font = Font(bold=True)
@@ -125,6 +128,16 @@ def importar_excel_revisado(borrador_codigo: str, entrada_xlsx: str, revisado_po
 
     ws = wb["Componentes"]
     encabezados = [ws.cell(row=1, column=c).value for c in range(1, ws.max_column + 1)]
+    encabezados_norm = [str(e).strip() if e is not None else "" for e in encabezados]
+
+    # 4.54: validar columnas esperadas antes de parsear
+    requeridos = {"tipo", "descripcion", "unidad", "modo_cantidad"}
+    faltantes = requeridos - set(encabezados_norm)
+    if faltantes:
+        raise ValueError(
+            "El Excel no tiene las columnas esperadas en la hoja 'Componentes'. "
+            f"Faltan: {', '.join(sorted(faltantes))}"
+        )
 
     componentes_revisados = []
     for fila in range(2, ws.max_row + 1):
@@ -134,7 +147,7 @@ def importar_excel_revisado(borrador_codigo: str, entrada_xlsx: str, revisado_po
             valor = ws.cell(row=fila, column=col).value
             if valor is not None:
                 vacia = False
-            fila_datos[encabezados[col - 1]] = valor
+            fila_datos[encabezados_norm[col - 1]] = valor
         if not vacia:
             componentes_revisados.append(fila_datos)
 
@@ -175,6 +188,46 @@ def importar_excel_revisado(borrador_codigo: str, entrada_xlsx: str, revisado_po
                 "tipo_delta": "nuevo_componente",
             })
 
+    # 4.55: detectar componentes eliminados por el humano (rechazo_componente)
+    claves_revisadas = {
+        c.get("clave") or c.get("id_temporal")
+        for c in componentes_revisados
+        if (c.get("clave") or c.get("id_temporal"))
+    }
+    for key_orig, comp_orig in mapa_orig.items():
+        if str(key_orig).startswith("idx_"):
+            continue
+        if key_orig not in claves_revisadas:
+            deltas.append({
+                "campo_o_componente": f"RECHAZADO: {key_orig}",
+                "valor_ia": json.dumps(comp_orig, ensure_ascii=False),
+                "valor_humano": None,
+                "tipo_delta": "rechazo_componente",
+            })
+
+    # 4.22: detectar cambios en supuestos/alertas desde la hoja Resumen
+    if "Resumen" in wb.sheetnames:
+        ws_res = wb["Resumen"]
+        resumen_mapa: dict[str, str] = {}
+        for fila in range(1, ws_res.max_row + 1):
+            k = ws_res.cell(row=fila, column=1).value
+            v = ws_res.cell(row=fila, column=2).value
+            if k is not None:
+                resumen_mapa[str(k).strip()] = str(v) if v is not None else ""
+        for campo in ("Supuestos", "Alertas"):
+            if campo in resumen_mapa:
+                orig_txt = " | ".join(
+                    str(x) for x in payload_original.get(campo.lower(), [])
+                )
+                rev_txt = resumen_mapa[campo]
+                if orig_txt != rev_txt:
+                    deltas.append({
+                        "campo_o_componente": campo.lower(),
+                        "valor_ia": orig_txt,
+                        "valor_humano": rev_txt,
+                        "tipo_delta": "otro",
+                    })
+
     # Registrar deltas en apu_correccion
     from src.apu_repository import registrar_correccion, conectar_laboratorio
     con = conectar_laboratorio()
@@ -197,6 +250,14 @@ def importar_excel_revisado(borrador_codigo: str, entrada_xlsx: str, revisado_po
         con.commit()
     finally:
         con.close()
+
+    # 4.20: mover el borrador a en_revision si aún no está aprobado/promovido
+    if datos_original.get("estado") in ("borrador_ia", "en_revision"):
+        try:
+            from src.apu_repository import actualizar_estado_borrador
+            actualizar_estado_borrador(borrador_codigo, "en_revision")
+        except Exception:
+            pass
 
     # A-02: registrar evento de importación
     try:

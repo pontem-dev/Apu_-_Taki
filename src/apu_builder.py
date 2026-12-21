@@ -226,6 +226,8 @@ class ApuBuilder:
             claves_autorizadas=self.tools.claves_autorizadas,
             temporales_sesion=self.tools.temporales_sesion,
             costos_analogos=analogos,
+            concepto_esperado=concepto,
+            unidad_esperada=unidad,
         )
 
         # Post-LLM hook
