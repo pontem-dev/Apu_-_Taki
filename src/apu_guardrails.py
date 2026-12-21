@@ -14,9 +14,9 @@ Valida el JSON del LLM antes de persistir:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
-from src.apu_models import BorradorAPU, ComponenteAPU
+from src.apu_models import BorradorAPU
 
 # Lista negra de campos financieros prohibidos en la salida del LLM
 CAMPOS_FINANCIEROS_PROHIBIDOS = {
@@ -139,12 +139,39 @@ def validar_borrador(
             requiere_revision_forzado = True
             confianza_max = min(confianza_max, 0.0)
 
-    # 5. Anti-outliers vs análogos (si hay costos de referencia)
+    # 5. Anti-outliers vs análogos (0.33x - 3.0x)
+    # costos_analogos: mapa clave_insumo -> valor de referencia (float) o
+    # dict {"cantidad": x, "rendimiento": y} con valores típicos de APUs análogos.
+    # Se compara la cantidad o el rendimiento del componente contra su análogo.
     if costos_analogos:
         for i, comp in enumerate(borrador.componentes):
-            # Solo para componentes con clave conocida y costo implícito estimado
-            # Aquí usamos solo rendimiento/cantidad como señal de outlier técnico
-            pass  # Se deja como estructura para futura ampliación con precios reales
+            if comp.es_porcentual:
+                continue
+            clave_ref = comp.clave or comp.id_temporal
+            if not clave_ref or clave_ref not in costos_analogos:
+                continue
+            ref = costos_analogos[clave_ref]
+            campo = "cantidad" if comp.modo_cantidad == "cantidad" else "rendimiento"
+            valor_actual = comp.cantidad if campo == "cantidad" else comp.rendimiento
+            if isinstance(ref, dict):
+                valor_ref = ref.get(campo)
+            else:
+                valor_ref = ref
+            try:
+                valor_ref = float(valor_ref) if valor_ref is not None else None
+            except (TypeError, ValueError):
+                continue
+            if not valor_ref or valor_ref <= 0 or valor_actual is None:
+                continue
+            ratio = valor_actual / valor_ref
+            if ratio < FACTOR_MIN_OUTLIER or ratio > FACTOR_MAX_OUTLIER:
+                advertencias.append(
+                    f"Componente {i+1} ({comp.descripcion}): {campo} {valor_actual} es outlier "
+                    f"vs análogo {valor_ref:.4g} (ratio {ratio:.2f}x; rango permitido "
+                    f"{FACTOR_MIN_OUTLIER}x-{FACTOR_MAX_OUTLIER}x)"
+                )
+                requiere_revision_forzado = True
+                confianza_max = min(confianza_max, 0.5)
 
     # 6. Integridad de referencias
     fuentes_componentes = {

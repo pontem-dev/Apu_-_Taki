@@ -264,6 +264,42 @@ def buscar_apu_similar_por_concepto(clave_concepto: str) -> Optional[dict]:
         con.close()
 
 
+def obtener_referencias_analogas(clave_concepto: str) -> dict[str, dict[str, float]]:
+    """Devuelve valores típicos (promedio) de cantidad/rendimiento por clave de insumo
+    a partir de APUs de conceptos del mismo nivel_3 en canonico_lab.db.
+    Se usa para anti-outliers (0.33x-3.0x). NUNCA incluye precios ni costos."""
+    con = conectar_canonico_ro()
+    try:
+        cur = con.execute(
+            """
+            SELECT i.clave AS clave,
+                   AVG(CASE WHEN l.modo_cantidad = 'cantidad' THEN l.cantidad END) AS cantidad,
+                   AVG(CASE WHEN l.modo_cantidad = 'rendimiento' THEN l.rendimiento END) AS rendimiento
+            FROM conceptos c
+            JOIN apus a ON a.concepto_id = c.id
+            JOIN apu_lineas l ON l.apu_id = a.id
+            JOIN insumos i ON i.id = l.insumo_id
+            WHERE c.nivel_3 = (SELECT nivel_3 FROM conceptos WHERE clave = ?)
+              AND c.clave != ?
+              AND c.nivel_3 IS NOT NULL
+            GROUP BY i.clave
+            """,
+            (clave_concepto, clave_concepto),
+        )
+        refs: dict[str, dict[str, float]] = {}
+        for r in cur.fetchall():
+            valores: dict[str, float] = {}
+            if r["cantidad"] is not None and r["cantidad"] > 0:
+                valores["cantidad"] = float(r["cantidad"])
+            if r["rendimiento"] is not None and r["rendimiento"] > 0:
+                valores["rendimiento"] = float(r["rendimiento"])
+            if valores:
+                refs[r["clave"]] = valores
+        return refs
+    finally:
+        con.close()
+
+
 def validar_clave_existe(clave: str, tabla: str = "insumos") -> bool:
     """Verifica si una clave existe en la tabla indicada de canonico_lab.db."""
     tablas_validas = {"insumos", "cuadrillas", "equipos", "apus"}

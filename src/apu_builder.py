@@ -160,10 +160,16 @@ class ApuBuilder:
 
         # Obtener info del concepto y APU similar (sin precios)
         apu_similar: Optional[dict] = None
+        analogos: Optional[dict] = None
         if clave_concepto:
             concepto_info = buscar_concepto(clave_concepto)
             if concepto_info:
                 apu_similar = _buscar_apu_similar_en_canonico(clave_concepto)
+                try:
+                    from src.apu_repository import obtener_referencias_analogas
+                    analogos = obtener_referencias_analogas(clave_concepto)
+                except Exception:
+                    analogos = None
 
         # Construir prompt inicial (SIN contexto_catalogo: el LLM lo obtendrá por tools)
         system_prompt = _cargar_system_prompt_apu()
@@ -193,6 +199,7 @@ class ApuBuilder:
             borrador=borrador,
             claves_autorizadas=self.tools.claves_autorizadas,
             temporales_sesion=self.tools.temporales_sesion,
+            costos_analogos=analogos,
         )
 
         # Post-LLM hook
@@ -452,10 +459,19 @@ class ApuBuilder:
         payload = json.loads(datos["payload_json"])
         borrador = BorradorAPU(**payload)
         self.tools = HerramientasApu(sesion_id=self.sesion_id, borrador_id=datos["id"])
+        analogos = None
+        clave_concepto = datos.get("clave_concepto")
+        if clave_concepto:
+            try:
+                from src.apu_repository import obtener_referencias_analogas
+                analogos = obtener_referencias_analogas(clave_concepto)
+            except Exception:
+                analogos = None
         validacion = validar_borrador(
             borrador=borrador,
             claves_autorizadas=self.tools.claves_autorizadas,
             temporales_sesion=self.tools.temporales_sesion,
+            costos_analogos=analogos,
         )
         return {
             "borrador_codigo": borrador_codigo,

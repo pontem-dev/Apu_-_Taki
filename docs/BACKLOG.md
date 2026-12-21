@@ -40,8 +40,10 @@
 | 2.7 | `scripts/promocionar_apu.py` | `region`/`moneda` configurables vía `--region`/`--moneda` | `65967b6` |
 | 4.18/4.19 | `apu_tools.py` | `HerramientasApu` ya no lleva `self.paso`; `_registrar` pasa `paso=None` y usa el contador global. Pasos consecutivos sin solape | `d374b0f` |
 | 4.75 | `apu_tools.py` | `consultar_referencia_tecnica` consulta `canonico_lab.db` (RO), verifica existencia de tabla y devuelve vacío en vez de reventar | `901b0b0` |
-| A-01 | `esquema_laboratorio_apu.sql`, `apu_repository.py`, `apu_builder.py` | Columnas `prompt_enviado`/`respuesta_cruda` en `llm_bitacora` (con migración idempotente v2.3.0). El bucle de function calling registra prompt exacto y respuesta cruda en cada iteración | pendiente commit |
-| A-02 | `esquema_laboratorio_apu.sql`, `apu_repository.py` | Nueva tabla `evento_bitacora` + `registrar_evento()`. Eventos registrados en generación, aprobación, importación Excel y promoción | pendiente commit |
+| A-01 | `esquema_laboratorio_apu.sql`, `apu_repository.py`, `apu_builder.py` | Columnas `prompt_enviado`/`respuesta_cruda` en `llm_bitacora` (con migración idempotente v2.3.0). El bucle de function calling registra prompt exacto y respuesta cruda en cada iteración | `05d3f44` |
+| A-02 | `esquema_laboratorio_apu.sql`, `apu_repository.py` | Nueva tabla `evento_bitacora` + `registrar_evento()`. Eventos registrados en generación, aprobación, importación Excel y promoción | `05d3f44` |
+| 4.12 | `apu_guardrails.py`, `apu_repository.py`, `apu_builder.py` | Anti-outliers implementado (0.33x-3.0x) comparando cantidad/rendimiento contra análogos del mismo `nivel_3` (`obtener_referencias_analogas`). Outlier → advertencia + revisión forzada + confianza máx 0.5 | pendiente commit |
+| 4.90 | `apu_guardrails.py` | Import `Optional` agregado (antes faltaba) | pendiente commit |
 
 ---
 
@@ -96,13 +98,13 @@
 
 ---
 
-### 1.7 Anti-outliers no implementado
+### 1.7 Anti-outliers no implementado ✅ CORREGIDO
 
 | # | Prioridad | Archivo | Problema |
 |---|-----------|---------|----------|
-| 4.12 | 🟡 | `apu_guardrails.py` | Parámetro `costos_analogos` existe pero el cuerpo del guardrail lo ignora (`pass`). Anti-outliers no implementado |
-
-**Solución:** Implementar comparación de cantidades/rendimientos contra análogos. Rango 0.33x–3.0x.
+| 4.12 | ✅ | `apu_guardrails.py` | `costos_analogos` ya se usa: compara cantidad/rendimiento contra referencia análoga. Rango 0.33x–3.0x. Outlier → advertencia, `requiere_revision_forzado=True`, `confianza_max=0.5` |
+| - | ✅ | `apu_repository.py` | Nueva `obtener_referencias_analogas(clave_concepto)`: promedios de cantidad/rendimiento por clave de insumo en APUs del mismo `nivel_3` (sin precios) |
+| - | ✅ | `apu_builder.py` | `generar_borrador` y `validar_borrador_existente` pasan los análogos a `validar_borrador()` |
 
 ---
 
@@ -203,7 +205,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 | Prioridad | Items | Orden recomendado |
 |-----------|-------|-------------------|
 | 🔴 Crítico | 0 pendientes (1.3, 1.4, 1.5 ✅) | — |
-| 🟡 Alto | 7 (1.7, 1.8, 1.9, A-03, A-04) | Anti-outliers > Aprobar con validación > RAG similitud > CHECKs |
+| 🟡 Alto | 4 (1.8, 1.9, A-03, A-04) | Aprobar con validación > RAG similitud > CHECKs |
 | 🟢 Medio | 19 (CLI, Excel, coherencia, imports) | Diff > Comandos > Excel > Imports |
 | ⚪ Bajo | 6 (Cosméticos) | Cuando sobre tiempo |
 
@@ -228,7 +230,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | # | Archivo | Bug |
 |---|---------|-----|
-| 4.90 | `apu_guardrails.py` | `Optional` no importado. `from __future__ import annotations` lo salva en runtime, pero `get_type_hints()` revienta |
+| 4.90 | `apu_guardrails.py` | ✅ Import `Optional` agregado (ver sección 0) |
 | 4.16 | `apu_repository.py`, `apu_hooks.py` | Rutas de BD inconsistentes: el laboratorio usa `canonico_lab.db`, la verificación de promoción usa `costos_canonico.db` (producción) hardcodeada |
 | 4.26 | `apu_cli.py` | `cargar_config()` solo lee `.secrets/.env`. Docstring dice que también lee variables del sistema, pero no es cierto |
 | 4.48 | `apu_builder.py` | No se registra el prompt enviado ni la respuesta cruda del LLM en `llm_bitacora`. Trazabilidad incompleta |
@@ -276,13 +278,13 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 22 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos |
+| ✅ Corregido | 24 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos, anti-outliers |
 | 🔴 Crítico | 0 | — |
-| 🟡 Alto | 7 | RAG similitud, anti-outliers, aprobar sin validación, CHECKs SQL |
+| 🟡 Alto | 4 | RAG similitud, aprobar sin validación, CHECKs SQL |
 | 🟢 Medio | 19 | Comandos CLI faltantes, imports/código muerto, coherencia guardrails, Excel, diff |
 | ⚪ Bajo | 6 | Cosméticos, tipografías, banner |
 
-**Total pendientes: ~32 items**
+**Total pendientes: ~29 items**
 
 ---
 
