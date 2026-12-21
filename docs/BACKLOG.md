@@ -1,7 +1,7 @@
 # BACKLOG — Laboratorio APU (PU_LAB)
 
 > Fecha: 21/12/2026  
-> Último commit: `423a383`  
+> Último commit: `901b0b0`  
 > Ramas: `main`
 
 ---
@@ -31,50 +31,57 @@
 | 4.5 | `apu_builder.py` | Ya no se llena `context_catalogo` previamente. El LLM obtiene datos via tools. ✅ **Corregido** | `423a383` |
 | 4.76/4.77 | `apu_hooks.py`, `apu_builder.py` | Presupuesto efectivo: tras 8 tools, se fuerza JSON final sin tools. ✅ **Corregido** | `423a383` |
 | 4.81 | `apu_tools.py` | `BuscarInsumoArgs`, etc. ahora se construyen desde el bucle de tool_calls. ✅ **Corregido** | `423a383` |
-| 4.10 | `apu_cli.py` | → ver 1.3 (pendiente) | - |
-| 4.11 | `apu_hooks.py` | → ver 1.3 (pendiente) | - |
+| 2.1/2.2/2.4 | `scripts/promocionar_apu.py` | Promoción reescrita en Python: transacción `BEGIN`/`COMMIT`/`ROLLBACK`, `ATTACH` con ruta validada y escapada (literal, no `:param`) | `65967b6` |
+| 2.3 | `scripts/promocionar_apu.py` | `SELECT id` tras `INSERT OR IGNORE` para obtener el `concepto_id` real | `65967b6` |
+| 2.6 | `scripts/promocionar_apu.py` | `pct_indirecto_*` vienen de parámetros del script, nunca del LLM (guardrail) | `65967b6` |
+| 2.9 | `scripts/promocionar_apu.py` | Depreca el APU vigente anterior (`es_vigente = 0`) antes de insertar el nuevo | `65967b6` |
+| 4.10 | `apu_cli.py` | `/promover` llama a `scripts.promocionar_apu.promover()` real (escribe en producción) | `65967b6` |
+| 4.11/4.57 | `scripts/promocionar_apu.py` | `validar_claves_borrador` contra la BD de producción antes de promover | `65967b6` |
+| 2.7 | `scripts/promocionar_apu.py` | `region`/`moneda` configurables vía `--region`/`--moneda` | `65967b6` |
+| 4.18/4.19 | `apu_tools.py` | `HerramientasApu` ya no lleva `self.paso`; `_registrar` pasa `paso=None` y usa el contador global. Pasos consecutivos sin solape | `d374b0f` |
+| 4.75 | `apu_tools.py` | `consultar_referencia_tecnica` consulta `canonico_lab.db` (RO), verifica existencia de tabla y devuelve vacío en vez de reventar | `901b0b0` |
 
 ---
 
 ## 1. Bugs confirmados (pendientes de corregir)
 
-### 1.3 Promoción a SQL canónica no segura
+### 1.3 Promoción a SQL canónica no segura ✅ CORREGIDO
 
 | # | Prioridad | Archivo | Problema |
 |---|-----------|---------|----------|
-| 2.1 | 🔴 | `promocion_apu.sql` | SQL con `:param` no ejecutable con `executescript`. `ATTACH` no acepta parámetros enlazados |
-| 2.2 | 🔴 | `promocion_apu.sql` | `ATTACH DATABASE :ruta_canonica AS produccion;` es inválido. La ruta debe ir como string literal |
-| 2.4 | 🔴 | `promocion_apu.sql` | No hay transacción explícita (`BEGIN`/`COMMIT`). Si falla `apu_lineas`, quedan `conceptos` y `apus` huérfanos |
-| 2.3 | 🟡 | `promocion_apu.sql` | `INSERT OR IGNORE` + `concepto_id` no refleja el `SELECT` posterior para obtener el ID real |
-| 2.6 | 🟡 | `promocion_apu.sql` | `pct_indirecto_*` no tienen fuente. El LLM no puede emitirlos (guardrail). ¿De dónde salen? |
-| 2.9 | 🟡 | `promocion_apu.sql` | `version = 1` hardcodeada. Si el concepto ya tiene APU, viola unicidad o deja dos vigentes |
-| 4.10 | 🔴 | `apu_cli.py` | `/promover` solo marca estado en laboratorio, **no escribe en producción**. Falsa promoción |
-| 4.11 | 🔴 | `apu_hooks.py` | `verificar_pre_promocion` existe pero nunca se llama antes de `ejecutar_promocion` |
-| 4.57 | 🟡 | `apu_hooks.py` | `verificar_pre_promocion` valida claves contra clon, no contra producción |
-| 2.7 | 🟡 | `promocion_apu.sql`, `scripts/promocionar_apu.py` | `region` y `moneda` hardcodeadas a 'CHIHUAHUA' y 'MXN'. Deberían ser configurables |
+| 2.1 | ✅ | `scripts/promocionar_apu.py` | Lógica movida a Python; ya no se usa `executescript` con `:param` |
+| 2.2 | ✅ | `scripts/promocionar_apu.py` | `ATTACH` con ruta validada, escapada y pasada como literal |
+| 2.4 | ✅ | `scripts/promocionar_apu.py` | Transacción explícita `BEGIN`/`COMMIT`/`ROLLBACK` |
+| 2.3 | ✅ | `scripts/promocionar_apu.py` | `SELECT id` tras `INSERT OR IGNORE` |
+| 2.6 | ✅ | `scripts/promocionar_apu.py` | `pct_indirecto_*` desde parámetros del script |
+| 2.9 | ✅ | `scripts/promocionar_apu.py` | Depreca APU vigente anterior antes de insertar |
+| 4.10 | ✅ | `apu_cli.py` | `/promover` ejecuta la promoción real |
+| 4.11 | ✅ | `scripts/promocionar_apu.py` | Valida claves contra producción antes de promover |
+| 4.57 | ✅ | `scripts/promocionar_apu.py` | Validación contra la BD de producción, no contra el clon |
+| 2.7 | ✅ | `scripts/promocionar_apu.py` | `region`/`moneda` configurables |
 
-**Solución:** Reescribir `promocion_apu.sql` como lógica Python en `scripts/promocionar_apu.py` con transacción explícita, `ATTACH` seguro, verificación de estado `aprobado`, deprecación del APU vigente anterior, y parámetros de región/indirectos desde configuración. Llamar `verificar_pre_promocion` antes de promover.
+**Commit:** `65967b6`. Pendiente de prueba real contra `costos_canonico.db` (no ejecutada aún).
 
 ---
 
-### 1.4 Bitácora con pasos duplicados
+### 1.4 Bitácora con pasos duplicados ✅ CORREGIDO
 
 | # | Prioridad | Archivo | Problema |
 |---|-----------|---------|----------|
-| 4.18 | 🔴 | `apu_repository.py`, `apu_tools.py`, `apu_hooks.py` | Dos contadores de `paso` compiten: `HerramientasApu` usa `self.paso` local, `registrar_bitacora` usa `_contador_paso_global`. Pasos se solapan |
-| 4.19 | 🔴 | `apu_tools.py` | `HerramientasApu._registrar()` llama `registrar_bitacora` con `paso=self._siguiente_paso()` (local). `HooksApu` no pasa `paso` (usa global). Desorden en `llm_bitacora` |
+| 4.18 | ✅ | `apu_tools.py` | Contador unificado: `HerramientasApu` y `HooksApu` usan `_contador_paso_global` |
+| 4.19 | ✅ | `apu_tools.py` | `_registrar()` pasa `paso=None` (usa global). Se eliminó `self.paso`/`_siguiente_paso()` |
 
-**Solución:** Unificar contador: o todos pasan `paso=None` y usan el global, o `HerramientasApu` deja de llevar su propio contador y se alinea con el global.
+**Commit:** `d374b0f`.
 
 ---
 
-### 1.5 consultar_referencia_tecnica revienta
+### 1.5 consultar_referencia_tecnica revienta ✅ CORREGIDO
 
 | # | Prioridad | Archivo | Problema |
 |---|-----------|---------|----------|
-| 4.75 | 🔴 | `apu_tools.py`, `esquema_laboratorio_apu.sql` | `consultar_referencia_tecnica` consulta `rendimiento_referencia` y `consumo_perfil_acero` en `laboratorio_apu.db`, pero esas tablas NO existen (se quitaron en v2.2.0). La tool revienta |
+| 4.75 | ✅ | `apu_tools.py` | Consulta `canonico_lab.db` (RO), verifica existencia de tabla vía `sqlite_master` y devuelve vacío si no existe |
 
-**Solución:** La tool debe consultar `canonico_lab.db` (RO) o agregar las tablas de vuelta a `laboratorio_apu.db`. Decidir y alinear.
+**Commit:** `901b0b0`. Nota: las tablas `rendimiento_referencia`/`consumo_perfil_acero` no existen aún en `canonico_lab.db` (clon v1.4); la tool queda lista para cuando se pueblen.
 
 ---
 
@@ -195,8 +202,8 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Items | Orden recomendado |
 |-----------|-------|-------------------|
-| 🔴 Crítico | 7 (1.3, 1.4, 1.5) | Promoción > Bitácora > consultar_referencia |
-| 🟡 Alto | 9 (1.7, 1.8, 1.9, A-01, A-02, A-03, A-04) | Auditoría LLM > Anti-outliers > RAG similitud > CHECKs |
+| 🔴 Crítico | 0 pendientes (1.3, 1.4, 1.5 ✅) | — |
+| 🟡 Alto | 9 (1.7, 1.8, 1.9, A-01, A-02, A-03, A-04) | Auditoría LLM > Anti-outliers > Aprobar con validación > RAG similitud > CHECKs |
 | 🟢 Medio | 19 (CLI, Excel, coherencia, imports) | Diff > Comandos > Excel > Imports |
 | ⚪ Bajo | 6 (Cosméticos) | Cuando sobre tiempo |
 
@@ -269,13 +276,13 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 10 | Function calling, fuga precios, LIKE flexible, proveedor_llm, presupuesto |
-| 🔴 Crítico | 7 | Promoción no segura (9 items), bitácora duplicada, consultar_referencia_tecnica revienta |
+| ✅ Corregido | 20 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente |
+| 🔴 Crítico | 0 | — |
 | 🟡 Alto | 9 | RAG similitud, anti-outliers, aprobar sin validación, auditoría LLM, CHECKs SQL |
 | 🟢 Medio | 19 | Comandos CLI faltantes, imports/código muerto, coherencia guardrails, Excel, diff |
 | ⚪ Bajo | 6 | Cosméticos, tipografías, banner |
 
-**Total pendientes: ~41 items**
+**Total pendientes: ~34 items**
 
 ---
 
