@@ -198,6 +198,24 @@ def importar_excel_revisado(borrador_codigo: str, entrada_xlsx: str, revisado_po
     finally:
         con.close()
 
+    # A-02: registrar evento de importación
+    try:
+        from src.apu_repository import registrar_evento
+        registrar_evento(
+            evento="importacion",
+            actor=revisado_por,
+            borrador_id=borrador_id,
+            borrador_codigo=borrador_codigo,
+            detalle={
+                "archivo": entrada_xlsx,
+                "deltas_registrados": len(deltas),
+                "componentes_originales": len(componentes_original),
+                "componentes_revisados": len(componentes_revisados),
+            },
+        )
+    except Exception:
+        pass
+
     return {
         "borrador_codigo": borrador_codigo,
         "componentes_originales": len(componentes_original),

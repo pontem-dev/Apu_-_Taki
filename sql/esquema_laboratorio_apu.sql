@@ -2,7 +2,7 @@
 -- sql/esquema_laboratorio_apu.sql
 -- Esquema SQLite de la base de trabajo del laboratorio APU (laboratorio_apu.db)
 -- Proyecto: PONTEM — Laboratorio de Análisis de Precios Unitarios (PU_LAB)
--- Versión: 2.2.0 | Fecha: 20/12/2026
+-- Versión: 2.3.0 | Fecha: 21/12/2026
 -- ============================================================================
 
 PRAGMA foreign_keys = ON;
@@ -90,10 +90,39 @@ CREATE TABLE IF NOT EXISTS llm_bitacora (
     nombre_tool TEXT,
     args_json TEXT,
     resultado_json TEXT,
+    prompt_enviado TEXT,                    -- A-01: prompt exacto enviado al LLM (auditoría)
+    respuesta_cruda TEXT,                   -- A-01: respuesta cruda del LLM
     creado_en TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_bitacora_sesion ON llm_bitacora (sesion_id, paso);
+
+-- ----------------------------------------------------------------------------
+-- 3b. Bitácora de eventos humanos (A-02): aprobación, rechazo, promoción,
+--     revisión, importación Excel, generación.
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS evento_bitacora (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sesion_id TEXT,
+    borrador_id INTEGER REFERENCES apu_borrador(id) ON DELETE CASCADE,
+    borrador_codigo TEXT,
+    evento TEXT NOT NULL
+        CHECK (evento IN (
+            'generacion',
+            'revision',
+            'aprobacion',
+            'rechazo',
+            'promocion',
+            'importacion',
+            'otro'
+        )),
+    actor TEXT,
+    detalle_json TEXT,
+    creado_en TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_evento_borrador ON evento_bitacora (borrador_id);
+CREATE INDEX IF NOT EXISTS idx_evento_fecha ON evento_bitacora (creado_en);
 
 -- ----------------------------------------------------------------------------
 -- 4. Registro de correcciones humanas (deltas IA vs humano)

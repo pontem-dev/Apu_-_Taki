@@ -33,6 +33,8 @@ from src.apu_repository import (
     listar_borradores,
     buscar_concepto,
     ahora_iso,
+    registrar_bitacora,
+    registrar_evento,
     LAB_DIR,
 )
 from src.apu_tools import HerramientasApu
@@ -224,6 +226,26 @@ class ApuBuilder:
         self.tools.borrador_id = borrador_db.id
         self.hooks.borrador_id = borrador_db.id
 
+        # A-02: registrar generación en bitácora de eventos
+        try:
+            registrar_evento(
+                evento="generacion",
+                actor=f"Apu ({self.modelo})",
+                borrador_id=borrador_db.id,
+                borrador_codigo=borrador_codigo,
+                sesion_id=self.sesion_id,
+                detalle={
+                    "concepto": concepto,
+                    "unidad": unidad,
+                    "alcance": alcance,
+                    "componentes": len(borrador.componentes),
+                    "confianza_global": confianza_global,
+                    "advertencias": len(validacion["advertencias"]),
+                },
+            )
+        except Exception:
+            pass
+
         archivo_espejo = _guardar_espejo_json(
             borrador_codigo=borrador_codigo, datos=borrador.model_dump()
         )
@@ -285,6 +307,9 @@ class ApuBuilder:
             if tools_enviar:
                 payload["tools"] = tools_enviar
 
+            # A-01: snapshot del prompt exacto enviado al LLM
+            prompt_snapshot = json.dumps(messages, ensure_ascii=False)
+
             try:
                 r = requests.post(
                     f"{self.base_url.rstrip('/')}/chat/completions",
@@ -301,6 +326,19 @@ class ApuBuilder:
             data = r.json()
             choice = data["choices"][0]
             mensaje = choice["message"]
+
+            # A-01: registrar prompt completo y respuesta cruda del LLM
+            try:
+                registrar_bitacora(
+                    sesion_id=self.sesion_id,
+                    borrador_id=self.borrador_db_id,
+                    evento="llm_response",
+                    nombre_tool=f"llm_iter_{iteracion}",
+                    prompt_enviado=prompt_snapshot,
+                    respuesta_cruda=json.dumps(mensaje, ensure_ascii=False),
+                )
+            except Exception:
+                pass  # la auditoría nunca debe tumbar la generación
 
             # Verificar si hay tool_calls
             if mensaje.get("tool_calls"):
@@ -438,6 +476,17 @@ class ApuBuilder:
             revisado_por=revisado_por,
             aprobado_por=aprobado_por,
         )
+        try:
+            registrar_evento(
+                evento="aprobacion",
+                actor=aprobado_por,
+                borrador_id=datos.get("id"),
+                borrador_codigo=borrador_codigo,
+                sesion_id=self.sesion_id,
+                detalle={"revisado_por": revisado_por, "aprobado_por": aprobado_por},
+            )
+        except Exception:
+            pass
         return {
             "ok": True,
             "borrador_codigo": borrador_codigo,

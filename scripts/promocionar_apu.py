@@ -261,6 +261,26 @@ def promover(
         )
         con_lab.commit()
 
+        # A-02: registrar evento de promoción en bitácora de eventos
+        try:
+            from src.apu_repository import registrar_evento
+            registrar_evento(
+                evento="promocion",
+                actor=aprobado_por,
+                borrador_id=borrador["id"],
+                borrador_codigo=borrador_codigo,
+                detalle={
+                    "concepto_id_produccion": concepto_id_produccion,
+                    "apu_id_produccion": apu_id_produccion,
+                    "componentes_insertados": len(componentes),
+                    "region": region,
+                    "moneda": moneda,
+                    "ruta_canonica": ruta_canonica,
+                },
+            )
+        except Exception:
+            pass
+
         return {
             "ok": True,
             "borrador_codigo": borrador_codigo,

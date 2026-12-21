@@ -40,6 +40,8 @@
 | 2.7 | `scripts/promocionar_apu.py` | `region`/`moneda` configurables vía `--region`/`--moneda` | `65967b6` |
 | 4.18/4.19 | `apu_tools.py` | `HerramientasApu` ya no lleva `self.paso`; `_registrar` pasa `paso=None` y usa el contador global. Pasos consecutivos sin solape | `d374b0f` |
 | 4.75 | `apu_tools.py` | `consultar_referencia_tecnica` consulta `canonico_lab.db` (RO), verifica existencia de tabla y devuelve vacío en vez de reventar | `901b0b0` |
+| A-01 | `esquema_laboratorio_apu.sql`, `apu_repository.py`, `apu_builder.py` | Columnas `prompt_enviado`/`respuesta_cruda` en `llm_bitacora` (con migración idempotente v2.3.0). El bucle de function calling registra prompt exacto y respuesta cruda en cada iteración | pendiente commit |
+| A-02 | `esquema_laboratorio_apu.sql`, `apu_repository.py` | Nueva tabla `evento_bitacora` + `registrar_evento()`. Eventos registrados en generación, aprobación, importación Excel y promoción | pendiente commit |
 
 ---
 
@@ -167,16 +169,14 @@
 
 Items tomados de la auditoría de integridad del proyecto Control Obras (Supabase PostgreSQL) que aplican por analogía al laboratorio APU (SQLite local).
 
-### 4.1 Bitácora de auditoría (H-05)
+### 4.1 Bitácora de auditoría (H-05) ✅ CORREGIDO
 
 | # | Prioridad | Archivo | Problema |
 |---|-----------|---------|----------|
-| A-01 | 🟡 | `apu_builder.py`, `llm_bitacora` | No se registra el prompt completo enviado al LLM ni la respuesta cruda. `llm_bitacora` guarda args/resumen pero no el texto original del prompt. Sin esto no se puede reconstruir qué se le pidió al modelo ni auditar alucinaciones |
-| A-02 | 🟡 | `apu_repository.py`, `apu_correccion` | No hay una bitácora de eventos general del laboratorio (solo `llm_bitacora` para tools). No hay registro de cuándo se aprobó, rechazó o promovió un borrador fuera de los campos de `apu_borrador`. Se pierde trazabilidad de acciones |
+| A-01 | ✅ | `apu_builder.py`, `llm_bitacora` | Columnas `prompt_enviado` y `respuesta_cruda` agregadas a `llm_bitacora`. El bucle `_llamar_con_tools` registra el prompt exacto y la respuesta cruda en cada iteración |
+| A-02 | ✅ | `apu_repository.py`, `evento_bitacora` | Nueva tabla `evento_bitacora` + `registrar_evento()`. Registra generación, aprobación, importación Excel y promoción con actor y detalle |
 
-**Solución (A-01):** Agregar columnas `prompt_enviado TEXT` y `respuesta_cruda TEXT` a `llm_bitacora` (o una nueva tabla `llm_log_completo`). Registrar el prompt exacto y la respuesta del LLM en cada iteración del bucle de function calling.
-
-**Solución (A-02):** Crear una tabla `evento_bitacora` (o reutilizar `llm_bitacora`) para registrar acciones del humano: aprobación, rechazo, promoción, revisión, importación Excel.
+**Commit:** ver `git log`. Migración idempotente vía `_asegurar_tablas` (ALTER TABLE si faltan columnas).
 
 ### 4.2 Restricciones CHECK en SQLite (H-06)
 
@@ -203,7 +203,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 | Prioridad | Items | Orden recomendado |
 |-----------|-------|-------------------|
 | 🔴 Crítico | 0 pendientes (1.3, 1.4, 1.5 ✅) | — |
-| 🟡 Alto | 9 (1.7, 1.8, 1.9, A-01, A-02, A-03, A-04) | Auditoría LLM > Anti-outliers > Aprobar con validación > RAG similitud > CHECKs |
+| 🟡 Alto | 7 (1.7, 1.8, 1.9, A-03, A-04) | Anti-outliers > Aprobar con validación > RAG similitud > CHECKs |
 | 🟢 Medio | 19 (CLI, Excel, coherencia, imports) | Diff > Comandos > Excel > Imports |
 | ⚪ Bajo | 6 (Cosméticos) | Cuando sobre tiempo |
 
@@ -276,13 +276,13 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 20 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente |
+| ✅ Corregido | 22 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos |
 | 🔴 Crítico | 0 | — |
-| 🟡 Alto | 9 | RAG similitud, anti-outliers, aprobar sin validación, auditoría LLM, CHECKs SQL |
+| 🟡 Alto | 7 | RAG similitud, anti-outliers, aprobar sin validación, CHECKs SQL |
 | 🟢 Medio | 19 | Comandos CLI faltantes, imports/código muerto, coherencia guardrails, Excel, diff |
 | ⚪ Bajo | 6 | Cosméticos, tipografías, banner |
 
-**Total pendientes: ~34 items**
+**Total pendientes: ~32 items**
 
 ---
 

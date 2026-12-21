@@ -65,12 +65,20 @@ def conectar_laboratorio() -> sqlite3.Connection:
 
 
 def _asegurar_tablas(con: sqlite3.Connection) -> None:
-    """Ejecuta el esquema de laboratorio_apu.db si las tablas no existen."""
+    """Ejecuta el esquema de laboratorio_apu.db si las tablas no existen.
+    Además aplica migraciones idempotentes sobre BD existentes."""
     schema_path = LAB_DIR / "sql" / "esquema_laboratorio_apu.sql"
     if schema_path.exists():
         schema_sql = schema_path.read_text(encoding="utf-8")
         con.executescript(schema_sql)
         con.commit()
+    # Migración v2.3.0 (A-01): columnas de auditoría LLM en llm_bitacora
+    columnas = {r["name"] for r in con.execute("PRAGMA table_info(llm_bitacora)").fetchall()}
+    if "prompt_enviado" not in columnas:
+        con.execute("ALTER TABLE llm_bitacora ADD COLUMN prompt_enviado TEXT")
+    if "respuesta_cruda" not in columnas:
+        con.execute("ALTER TABLE llm_bitacora ADD COLUMN respuesta_cruda TEXT")
+    con.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -393,6 +401,8 @@ def registrar_bitacora(
     nombre_tool: Optional[str] = None,
     args_json: Optional[str] = None,
     resultado_json: Optional[str] = None,
+    prompt_enviado: Optional[str] = None,
+    respuesta_cruda: Optional[str] = None,
 ) -> int:
     """Única función que escribe en llm_bitacora. Devuelve el paso asignado."""
     global _contador_paso_global
@@ -404,8 +414,9 @@ def registrar_bitacora(
         con.execute(
             """
             INSERT INTO llm_bitacora
-            (sesion_id, borrador_id, paso, evento, nombre_tool, args_json, resultado_json, creado_en)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (sesion_id, borrador_id, paso, evento, nombre_tool, args_json, resultado_json,
+             prompt_enviado, respuesta_cruda, creado_en)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 sesion_id,
@@ -415,11 +426,47 @@ def registrar_bitacora(
                 nombre_tool,
                 args_json,
                 resultado_json,
+                prompt_enviado,
+                respuesta_cruda,
                 ahora_iso(),
             ),
         )
         con.commit()
         return paso
+    finally:
+        con.close()
+
+
+def registrar_evento(
+    evento: str,
+    actor: Optional[str] = None,
+    borrador_id: Optional[int] = None,
+    borrador_codigo: Optional[str] = None,
+    sesion_id: Optional[str] = None,
+    detalle: Optional[Any] = None,
+) -> int:
+    """Registra un evento humano (aprobación, rechazo, promoción, revisión, importación)
+    en evento_bitacora (A-02). Devuelve el id del registro."""
+    con = conectar_laboratorio()
+    try:
+        cur = con.execute(
+            """
+            INSERT INTO evento_bitacora
+            (sesion_id, borrador_id, borrador_codigo, evento, actor, detalle_json, creado_en)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                sesion_id,
+                borrador_id,
+                borrador_codigo,
+                evento,
+                actor,
+                json.dumps(detalle, ensure_ascii=False) if detalle is not None else None,
+                ahora_iso(),
+            ),
+        )
+        con.commit()
+        return cur.lastrowid
     finally:
         con.close()
 
