@@ -21,15 +21,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from src.apu_models import (
-    ApuBorradorDB,
-    LlmBitacoraDB,
-    ApuCorreccionDB,
-    InsumoPendienteDB,
-)
+from src.apu_models import ApuBorradorDB
 
 LAB_DIR = Path(__file__).resolve().parent.parent
 CANONICO_DB = LAB_DIR / "canonico_lab.db"
+PRODUCCION_DB = LAB_DIR.parent / "costeo" / "costos_canonico.db"
 LABORATORIO_DB = LAB_DIR / "laboratorio_apu.db"
 
 # Flag para asegurar tablas solo una vez por proceso
@@ -44,9 +40,11 @@ def ahora_iso() -> str:
 # Conexiones
 # ---------------------------------------------------------------------------
 
-def conectar_canonico_ro() -> sqlite3.Connection:
-    """Conecta a canonico_lab.db en modo SOLO LECTURA."""
-    uri = f"file:{CANONICO_DB}?mode=ro"
+def conectar_canonico_ro(ruta: Optional[str] = None) -> sqlite3.Connection:
+    """Conecta a canonico_lab.db (o a la ruta indicada) en modo SOLO LECTURA.
+    Si se pasa ruta (p. ej. costos_canonico.db de producción) se abre esa BD."""
+    db_path = Path(ruta) if ruta else CANONICO_DB
+    uri = f"file:{db_path.as_posix()}?mode=ro"
     con = sqlite3.connect(uri, uri=True)
     con.row_factory = sqlite3.Row
     return con

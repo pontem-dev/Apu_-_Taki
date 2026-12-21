@@ -55,7 +55,15 @@
 | 4.20/4.22/4.55 | `apu_excel.py` | Import pasa borrador a `en_revision`; exporta supuestos/alertas en Resumen y detecta cambios; detecta componentes eliminados (`rechazo_componente`) | pendiente commit |
 | 4.54 | `apu_excel.py` | Valida columnas esperadas de la hoja `Componentes` antes de importar | pendiente commit |
 | 4.43/4.44/4.45 | `apu_guardrails.py` | Bloquea borrador sin componentes; advierte si concepto/unidad no coinciden con el input; advierte si `confianza_global` excede promedio de componentes | pendiente commit |
-| 4.95/4.21 | `apu_excel.py` | Import `Optional` muerto eliminado; typo "Borrarador APU" → "Borrador APU" | pendiente commit |
+| 4.95/4.21 | `apu_excel.py` | Import `Optional` muerto eliminado; typo "Borrarador APU" → "Borrador APU" | `f6ee2a6` |
+| 4.16 | `apu_repository.py`, `apu_hooks.py` | `conectar_canonico_ro(ruta=None)` acepta ruta opcional; `PRODUCCION_DB` coherente y usado en `verificar_pre_promocion` | pendiente commit |
+| 4.79 | `scripts/promocionar_apu.py` | `verificar_pre_promocion` ahora se llama antes de promover (claves contra producción, estado, pendientes) | pendiente commit |
+| 4.26 | `apu_cli.py` | Docstring corregido: config se lee solo de `.secrets/.env` | pendiente commit |
+| 4.47 | `apu_builder.py` | Ya aborta inmediatamente en HTTP no-200 (no reintenta 401/403) | pendiente commit |
+| 4.48 | `apu_builder.py` | Cubierto por A-01 (prompt y respuesta cruda en llm_bitacora) | `05d3f44` |
+| 4.89/4.91/4.92/4.93 | `apu_guardrails.py`, `apu_hooks.py`, `apu_repository.py` | Imports muertos eliminados | pendiente commit |
+| 4.25/4.65 | `apu_cli.py` | Layout se reimprime solo al cambiar estado; `/apu` muestra matriz y alertas completas | pendiente commit |
+| 4.53/4.23 | `apu_models.py`, `apu_builder.py`, `apu_cli.py` | `borrador_codigo` agregado al payload; regex de clave acepta `CUAD-01` (2+ dígitos) | pendiente commit |
 
 ---
 
@@ -154,12 +162,12 @@
 | 4.80 | ✅ | `apu_cli.py` | `/validar [código]` ejecuta `validar_borrador_existente` |
 | 4.78 | ✅ | `apu_cli.py` | `/review <tipo_delta> <campo> [comentario]` llama al hook `review` |
 
-### 2.2 UX del CLI
+### 2.2 UX del CLI ✅ CORREGIDO
 
 | # | Prioridad | Archivo | Funcionalidad |
 |---|-----------|---------|---------------|
-| 4.25 | 🟢 | `apu_cli.py` | Layout se reimprime completo en cada iteración. Usar `Live` de Rich para actualización in-place |
-| 4.65 | 🟢 | `apu_cli.py` | `/apu` no muestra el payload completo del borrador. Solo resumen. UX |
+| 4.25 | ✅ | `apu_cli.py` | Layout se reimprime solo cuando cambia el snapshot de estado |
+| 4.65 | ✅ | `apu_cli.py` | `/apu` muestra la matriz de componentes y alertas tras generar |
 
 ### 2.3 Importación/exportación Excel ✅ CORREGIDO
 
@@ -216,8 +224,8 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 |-----------|-------|-------------------|
 | 🔴 Crítico | 0 pendientes (1.3, 1.4, 1.5 ✅) | — |
 | 🟡 Alto | 0 pendientes ✅ | — |
-| 🟢 Medio | ~10 (UX, latentes, imports) | Bugs latentes > UX > imports |
-| ⚪ Bajo | ~3 (Cosméticos) | Cuando sobre tiempo |
+| 🟢 Medio | ~2 (modelos sin uso) | Limpieza final |
+| ⚪ Bajo | 1 (cosmético) | 4.24 |
 
 ---
 
@@ -241,17 +249,17 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 | # | Archivo | Bug |
 |---|---------|-----|
 | 4.90 | `apu_guardrails.py` | ✅ Import `Optional` agregado (ver sección 0) |
-| 4.16 | `apu_repository.py`, `apu_hooks.py` | Rutas de BD inconsistentes: el laboratorio usa `canonico_lab.db`, la verificación de promoción usa `costos_canonico.db` (producción) hardcodeada |
-| 4.26 | `apu_cli.py` | `cargar_config()` solo lee `.secrets/.env`. Docstring dice que también lee variables del sistema, pero no es cierto |
-| 4.48 | `apu_builder.py` | No se registra el prompt enviado ni la respuesta cruda del LLM en `llm_bitacora`. Trazabilidad incompleta |
-| 4.47 | `apu_builder.py` | `_llamar_con_tools` reintenta en errores no recuperables (401/403). Debería abortar inmediatamente |
+| 4.16 | `apu_repository.py`, `apu_hooks.py` | ✅ `conectar_canonico_ro(ruta=None)` + `PRODUCCION_DB` coherente |
+| 4.26 | `apu_cli.py` | ✅ Docstring corregido: solo `.secrets/.env` |
+| 4.48 | `apu_builder.py` | ✅ Cubierto por A-01 |
+| 4.47 | `apu_builder.py` | ✅ Aborta inmediatamente en HTTP no-200 |
 
 ### 3.4 Código muerto
 
 | # | Archivo | Código |
 |---|---------|--------|
-| 4.79 | `apu_hooks.py` | `verificar_pre_promocion()` — nunca se llama |
-| 4.78 | `apu_hooks.py` | `review()` — el CLI no tiene `/review` |
+| 4.79 | `apu_hooks.py` | ✅ `verificar_pre_promocion()` ahora se llama en `promover()` |
+| 4.78 | `apu_hooks.py` | ✅ `review()` ahora se llama desde `/review` |
 
 ### 3.5 Imports muertos
 
@@ -263,10 +271,10 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 | 4.85 | `apu_cli.py` | ✅ `Live`, `Columns`, `Text` eliminados |
 | 4.86 | `apu_cli.py` | ✅ `os` eliminado |
 | 4.87 | `apu_builder.py` | `re` |
-| 4.89 | `apu_guardrails.py` | `ComponenteAPU` |
-| 4.91 | `apu_hooks.py` | `ComandoSLASH` |
-| 4.92 | `apu_hooks.py` | `crear_borrador_db`, `ahora_iso` |
-| 4.93 | `apu_repository.py` | `LlmBitacoraDB`, `ApuCorreccionDB`, `InsumoPendienteDB` |
+| 4.89 | `apu_guardrails.py` | ✅ `ComponenteAPU` eliminado |
+| 4.91 | `apu_hooks.py` | ✅ `ComandoSLASH` eliminado |
+| 4.92 | `apu_hooks.py` | ✅ `crear_borrador_db`, `ahora_iso` eliminados |
+| 4.93 | `apu_repository.py` | ✅ `LlmBitacoraDB`, `ApuCorreccionDB`, `InsumoPendienteDB` eliminados |
 | 4.95 | `apu_excel.py` | ✅ `Optional` eliminado |
 | 4.82 | `apu_models.py` | `LlmBitacoraDB`, `ApuCorreccionDB`, `InsumoPendienteDB` |
 | 4.83 | `apu_models.py` | `ComandoSLASH` |
@@ -277,9 +285,9 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 | # | Archivo | Detalle |
 |---|---------|---------|
 | 4.21 | `apu_excel.py` | ✅ Typo corregido: `"Borrador APU"` |
-| 4.23 | `apu_cli.py` | Regex de clave no acepta formatos como `CUAD-01` (2 dígitos) |
+| 4.23 | `apu_cli.py` | ✅ Regex de clave acepta 2+ dígitos (`CUAD-01`) |
 | 4.27 | `apu_cli.py` | ✅ Banner menciona `/ayuda` |
-| 4.53 | `apu_models.py` | `BorradorAPU` no tiene `borrador_codigo` en el payload, solo en nombre de archivo |
+| 4.53 | `apu_models.py` | ✅ `borrador_codigo` incluido en payload |
 | 4.24 | `apu_cli.py` | Separación de unidad por último token (frágil: "muro m2" se rompe) |
 
 ---
@@ -288,13 +296,13 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 52 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos, anti-outliers, aprobar con validación, RAG similitud, CHECKs, comandos CLI, /diff real, Excel, coherencia guardrails |
+| ✅ Corregido | 64 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos, anti-outliers, aprobar con validación, RAG similitud, CHECKs, comandos CLI, /diff real, Excel, coherencia guardrails, bugs latentes, UX |
 | 🔴 Crítico | 0 | — |
 | 🟡 Alto | 0 | — (todos los altos corregidos) |
-| 🟢 Medio | ~10 | UX CLI, bugs latentes, imports/código muerto restantes |
-| ⚪ Bajo | ~3 | Cosméticos (regex clave, payload borrador_codigo, separación unidad) |
+| 🟢 Medio | ~2 | Modelos/clases sin uso restantes |
+| ⚪ Bajo | 1 | Separación de unidad por último token (4.24) |
 
-**Total pendientes: ~13 items**
+**Total pendientes: ~3 items**
 
 ---
 

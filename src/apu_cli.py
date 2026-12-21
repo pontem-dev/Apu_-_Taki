@@ -12,9 +12,9 @@ Ejecución:
     python src/apu_cli.py
 
 Requiere:
-    - PONTEM_API_KEY (variable de entorno, .env o .secrets/)
-    - PONTEM_BASE_URL (opcional, default https://api.openai.com/v1)
-    - PONTEM_MODEL (opcional, default gpt-4o-mini)
+    - PONTEM_API_KEY (unica fuente: archivo .secrets/.env)
+    - PONTEM_BASE_URL (opcional, default https://api.deepseek.com)
+    - PONTEM_MODEL (opcional, default deepseek-flash)
 """
 
 from __future__ import annotations
@@ -271,16 +271,29 @@ def main() -> None:
     else:
         prompt_session = None
 
+    ultimo_snapshot = None
     while True:
         try:
-            # Renderizar layout actual
-            layout = Layout()
-            layout.split_column(
-                Layout(render_estado(sesion), size=5),
-                Layout(render_stream(sesion), size=14),
-                Layout(render_matriz(sesion), size=12),
+            # 4.25: reimprimir layout solo cuando cambia el estado de la sesión
+            snapshot = (
+                sesion.sesion_id,
+                sesion.borrador_actual_codigo,
+                sesion.borrador_actual_payload.get("confianza_global")
+                if sesion.borrador_actual_payload else None,
+                len(sesion.stream_lineas),
+                sesion.stream_lineas[-1] if sesion.stream_lineas else "",
+                sesion.modo_tako_activo,
+                sesion.builder is not None,
             )
-            console.print(layout)
+            if snapshot != ultimo_snapshot:
+                layout = Layout()
+                layout.split_column(
+                    Layout(render_estado(sesion), size=5),
+                    Layout(render_stream(sesion), size=14),
+                    Layout(render_matriz(sesion), size=12),
+                )
+                console.print(layout)
+                ultimo_snapshot = snapshot
 
             if prompt_session:
                 user_input = prompt_session.prompt("apu> ").strip()
@@ -497,7 +510,7 @@ def main() -> None:
 
                 # Detectar si el primer token es una clave tipo PRE-XXXX
                 primer_token = argumento.split()[0] if argumento.split() else ""
-                if re.match(r"^[A-Z]{2,}-?\d{3,}$", primer_token):
+                if re.match(r"^[A-Z]{2,}-\d{2,}$", primer_token):
                     clave_concepto = primer_token
                     concepto = " ".join(argumento.split()[1:]).strip() or argumento
 
@@ -529,6 +542,7 @@ def main() -> None:
                     sesion.agregar_stream(f"  Componentes: {resultado['componentes']} | Alertas: {len(resultado['alertas'])}")
                     for a in resultado["alertas"]:
                         sesion.agregar_stream(f"  ⚠ {a}")
+                    console.print(render_matriz(sesion))
                 except Exception as e:
                     sesion.agregar_stream(f"✗ Error: {e}")
                 continue
@@ -761,6 +775,7 @@ def main() -> None:
                     sesion.agregar_stream(f"  Componentes: {resultado['componentes']} | Alertas: {len(resultado['alertas'])}")
                     for a in resultado["alertas"]:
                         sesion.agregar_stream(f"  ⚠ {a}")
+                    console.print(render_matriz(sesion))
                 except Exception as e:
                     sesion.agregar_stream(f"✗ Error: {e}")
                 continue

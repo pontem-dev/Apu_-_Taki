@@ -15,14 +15,13 @@ import os
 from pathlib import Path
 from typing import Any, Optional
 
-from src.apu_models import BorradorAPU, ComandoSLASH
+from src.apu_models import BorradorAPU
 from src.apu_repository import (
     conectar_laboratorio,
-    crear_borrador_db,
     conectar_canonico_ro,
     registrar_bitacora,
-    ahora_iso,
     validar_claves_borrador,
+    PRODUCCION_DB,
 )
 
 
@@ -193,10 +192,8 @@ class HooksApu:
         if not payload:
             errores.append("El borrador no tiene payload JSON.")
         else:
-            # Validar claves en canonico_lab.db
-            ruta = ruta_canonica or str(
-                Path(__file__).resolve().parent.parent / "costeo" / "costos_canonico.db"
-            )
+            # Validar claves contra la BD de produccion (ruta coherente)
+            ruta = ruta_canonica or str(PRODUCCION_DB)
             if os.path.exists(ruta):
                 con_can_ro = conectar_canonico_ro(ruta)
                 try:

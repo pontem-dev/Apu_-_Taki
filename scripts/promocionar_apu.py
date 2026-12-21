@@ -38,11 +38,8 @@ sys.path.insert(0, str(LAB_DIR))
 
 from src.apu_repository import (
     conectar_laboratorio,
-    conectar_canonico_ro,
     obtener_borrador_por_codigo,
-    obtener_insumos_pendientes,
     resolver_insumo_id,
-    validar_claves_borrador,
     ahora_iso,
 )
 
@@ -91,22 +88,15 @@ def promover(
             f"El borrador esta en estado '{borrador['estado']}', no 'aprobado'. No se puede promover."
         )
 
-    # 2. Validar claves contra la BD de produccion (no contra el clon)
-    con_can_ro = conectar_canonico_ro(ruta_canonica)
-    try:
-        errores = validar_claves_borrador(borrador, con_can_ro)
-    finally:
-        con_can_ro.close()
-
-    if errores:
-        raise ValueError("Validacion de claves fallo:\n" + "\n".join(f"  - {e}" for e in errores))
-
-    # 3. Verificar insumos pendientes
-    pendientes = obtener_insumos_pendientes(borrador["id"])
-    if pendientes:
-        ids = ", ".join(p["id_temporal"] for p in pendientes)
+    # 2. Verificacion pre-promocion (hook): estado, claves contra produccion e insumos pendientes
+    from src.apu_hooks import HooksApu
+    pre = HooksApu(sesion_id="promocion").verificar_pre_promocion(
+        borrador, ruta_canonica=ruta_canonica
+    )
+    if not pre["puede_promover"]:
         raise ValueError(
-            f"Hay {len(pendientes)} insumo(s) pendiente(s) sin resolver: {ids}"
+            "Verificacion pre-promocion fallo:\n"
+            + "\n".join(f"  - {e}" for e in pre["errores"])
         )
 
     payload = json.loads(borrador["payload_json"])

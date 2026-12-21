@@ -126,6 +126,7 @@ class BorradorAPU(BaseModel):
 
     especialista: Literal["Apu"] = Field(default="Apu")
     rol: Literal["APU"] = Field(default="APU")
+    borrador_codigo: Optional[str] = Field(default=None)
     concepto: str
     clave_concepto: Optional[str] = Field(default=None)
     unidad: str

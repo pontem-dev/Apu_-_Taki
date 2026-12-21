@@ -241,8 +241,9 @@ class ApuBuilder:
         confianza_global = min(borrador.confianza_global, validacion["confianza_max_permitida"])
 
         # Persistir
-        payload_json = borrador.model_dump_json(ensure_ascii=False, indent=2)
         borrador_codigo = f"BR-{uuid.uuid4().hex[:8]}"
+        borrador.borrador_codigo = borrador_codigo
+        payload_json = borrador.model_dump_json(ensure_ascii=False, indent=2)
 
         borrador_db = _crear_borrador_db_desde_modelo(
             borrador_codigo=borrador_codigo,
