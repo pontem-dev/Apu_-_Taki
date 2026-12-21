@@ -110,7 +110,17 @@ def promover(
         )
 
     payload = json.loads(borrador["payload_json"])
-    componentes = payload.get("componentes", [])
+
+    # A-03/A-04: revalidar dimensiones con Pydantic antes de escribir en produccion
+    # (cantidad > 0 si modo_cantidad='cantidad'; rendimiento > 0 si 'rendimiento').
+    # apu_lineas no existe en laboratorio_apu.db, asi que el CHECK se aplica en
+    # esta frontera de promocion (ademas de los guardrails de generacion).
+    from src.apu_models import BorradorAPU
+    try:
+        borrador_val = BorradorAPU(**payload)
+    except Exception as e:
+        raise ValueError(f"Payload del borrador no cumple el contrato (cantidad/rendimiento): {e}")
+    componentes = [c.model_dump() for c in borrador_val.componentes]
 
     # 4. Conectar a produccion con ATTACH seguro
     ruta_escapada = ruta_canonica.replace("'", "''")

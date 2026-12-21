@@ -45,7 +45,8 @@
 | 4.12 | `apu_guardrails.py`, `apu_repository.py`, `apu_builder.py` | Anti-outliers implementado (0.33x-3.0x) comparando cantidad/rendimiento contra análogos del mismo `nivel_3` (`obtener_referencias_analogas`). Outlier → advertencia + revisión forzada + confianza máx 0.5 | `d410682` |
 | 4.90 | `apu_guardrails.py` | Import `Optional` agregado (antes faltaba) | `d410682` |
 | 4.59/4.30 | `apu_builder.py` | `aprobar_borrador` valida payload y guardrails (`validar_borrador_existente`) antes de aprobar; rechaza borradores con bloqueos o payload inválido. `validar_borrador_existente` reconstruye claves autorizadas contra canónico y temporales de la sesión | `947b7e3` |
-| 4.33/4.34 | `apu_repository.py`, `apu_builder.py` | RAG de similitud: `buscar_apus_similares()` consume `apus_similares.csv` (solo columnas no financieras); `obtener_estructura_apu_similar()` devuelve componentes sin precios. `base_similar_id` se asigna del top RAG y se pasa en el prompt inicial | pendiente commit |
+| 4.33/4.34 | `apu_repository.py`, `apu_builder.py` | RAG de similitud: `buscar_apus_similares()` consume `apus_similares.csv` (solo columnas no financieras); `obtener_estructura_apu_similar()` devuelve componentes sin precios. `base_similar_id` se asigna del top RAG y se pasa en el prompt inicial | `4abeaf2` |
+| A-03/A-04 | `scripts/promocionar_apu.py`, `apu_models.py` | `apu_lineas` no existe en `laboratorio_apu.db`; CHECK de `cantidad > 0` / `rendimiento > 0` aplicado en la frontera de promoción revalidando con Pydantic `BorradorAPU` antes de escribir en producción | pendiente commit |
 
 ---
 
@@ -182,15 +183,13 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 **Commit:** ver `git log`. Migración idempotente vía `_asegurar_tablas` (ALTER TABLE si faltan columnas).
 
-### 4.2 Restricciones CHECK en SQLite (H-06)
+### 4.2 Restricciones CHECK en SQLite (H-06) ✅ RESUELTO
 
 | # | Prioridad | Archivo | Problema |
 |---|-----------|---------|----------|
-| A-03 | 🟡 | `esquema_laboratorio_apu.sql` | `apu_lineas` no tiene CHECK en SQLite que garantice `cantidad > 0` cuando `modo_cantidad='cantidad'` (se valida en Pydantic pero no en la BD). Si alguien escribe directamente en laboratorio_apu.db, puede violar la regla |
-| A-04 | 🟡 | `esquema_laboratorio_apu.sql` | `apu_lineas` no tiene CHECK que garantice `rendimiento > 0` cuando `modo_cantidad='rendimiento'`. Misma situación |
-| A-05 | 🟢 | `esquema_laboratorio_apu.sql` | `apu_borrador` no tiene CHECK en `fecha_vigencia_desde <= fecha_vigencia_hasta` (equivalente al H-06 de fechas cronológicas en Control Obras). Sin embargo, `laboratorio_apu.db` no es la fuente de verdad de producción, solo operativa |
-
-**Solución (A-03, A-04):** Agregar CHECK compuestos en `apu_lineas` de `laboratorio_apu.db` (si existiera esa tabla en el laboratorio — actualmente no, solo existe en `costos_canonico.db`). El laboratorio no duplica `apu_lineas`; la validación se hace en Pydantic + guardrails. Bajo riesgo.
+| A-03 | ✅ | `scripts/promocionar_apu.py` | `apu_lineas` no existe en `laboratorio_apu.db`. Se revalida el payload con Pydantic `BorradorAPU` en la frontera de promoción (rechaza cantidad ≤ 0) |
+| A-04 | ✅ | `scripts/promocionar_apu.py` | Igual: rechaza rendimiento ≤ 0 antes de insertar en producción |
+| A-05 | ✅ | — | No aplica: `laboratorio_apu.db` no tiene columnas `fecha_vigencia_*` (viven en producción). Se deja como nota para la BD canónica |
 
 ### 4.3 Trazabilidad de cambios en importes (H-05 aplicado a APU)
 
@@ -207,7 +206,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 | Prioridad | Items | Orden recomendado |
 |-----------|-------|-------------------|
 | 🔴 Crítico | 0 pendientes (1.3, 1.4, 1.5 ✅) | — |
-| 🟡 Alto | 2 (A-03, A-04) | CHECKs SQL |
+| 🟡 Alto | 0 pendientes ✅ | — |
 | 🟢 Medio | 19 (CLI, Excel, coherencia, imports) | Diff > Comandos > Excel > Imports |
 | ⚪ Bajo | 6 (Cosméticos) | Cuando sobre tiempo |
 
@@ -280,13 +279,13 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 26 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos, anti-outliers, aprobar con validación, RAG similitud |
+| ✅ Corregido | 29 | Function calling, fuga precios, LIKE flexible, promoción segura, bitácora unificada, referencia técnica resiliente, auditoría LLM/eventos, anti-outliers, aprobar con validación, RAG similitud, CHECKs |
 | 🔴 Crítico | 0 | — |
-| 🟡 Alto | 2 | CHECKs SQL |
+| 🟡 Alto | 0 | — (todos los altos corregidos) |
 | 🟢 Medio | 19 | Comandos CLI faltantes, imports/código muerto, coherencia guardrails, Excel, diff |
 | ⚪ Bajo | 6 | Cosméticos, tipografías, banner |
 
-**Total pendientes: ~27 items**
+**Total pendientes: ~25 items**
 
 ---
 
