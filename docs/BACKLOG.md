@@ -1,7 +1,7 @@
 # BACKLOG — Laboratorio APU (PU_LAB)
 
-> Fecha: 21/12/2026  
-> Último commit: `6099c87`  
+> Fecha: 22/12/2026  
+> Último commit: `eb1a480`  
 > Ramas: `main`
 
 ---
@@ -76,6 +76,7 @@
 | 4.101 | `tests/test_lab_offline.py` | Suite offline (7 pruebas) de promoción (versión, rollback, concepto provisional, porcentual, precio publicado), pendientes, Excel y A-06 | `6099c87` |
 | A-06 | `apu_repository.py` | `apu_correccion` es append-only: cada corrección inserta una fila nueva con su fecha, sin sobrescribir; `listar_correcciones` devuelve el historial completo ordenado. Cubierto por prueba en `tests/test_lab_offline.py` | `6099c87` |
 | 4.76/4.77 | `apu_hooks.py` | Hooks muertos `before_tool`/`after_tool`/`ejecutar_promocion` eliminados: las tools ya registran `tool_call`/`tool_result` internamente y la promoción real vive en `scripts/promocionar_apu.py` | `6099c87` |
+| 4.102 | `apu_cli.py`, `docs/prompt_apu.md`, `README.md` | Nuevo comando `/revisar [código]` con descripciones completas, cantidades/rendimientos, notas, supuestos, alertas y pendientes sin truncar; prompt indica reutilizar insumos `auxiliar` existentes para subprocesos completos | `eb1a480` |
 
 ---
 
@@ -308,7 +309,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 80 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06 y hooks muertos |
+| ✅ Corregido | 81 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos y revisión legible |
 | 🔴 Crítico | 0 | — |
 | 🟡 Alto | 0 | — |
 | 🟢 Medio | 0 | — |
