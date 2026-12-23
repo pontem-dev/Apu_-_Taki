@@ -1,7 +1,7 @@
 # BACKLOG — Laboratorio APU (PU_LAB)
 
-> Fecha: 22/12/2026  
-> Último commit: `1c0597c`  
+> Fecha: 23/12/2026  
+> Último commit: `655e7be`  
 > Ramas: `main`
 
 ---
@@ -80,6 +80,10 @@
 | 4.103 | `docs/prompt_apu.md` | Regla 8b: verificar si la cantidad del APU análogo ya incluye desperdicio antes de usar `factor_desperdicio` (evita doble conteo, p. ej. 0.37 hoja/m2 ya incluye ~10%) y duplicar solo los componentes que corresponden al cambiar a dos caras | `dfe5695` |
 | 4.104 | `apu_repository.py`, `apu_tools.py`, `apu_builder.py`, `scripts/promocionar_apu.py`, `docs/prompt_apu.md`, `tests/test_lab_offline.py` | **Cualquier APU existente puede usarse como auxiliar** (`APU:<codigo>`): `buscar_insumo(tipo_opcional="auxiliar")` devuelve APUs vigentes y los autoriza; validación pre-promoción acepta la referencia; la promoción crea/vincula el insumo `tipo='auxiliar'` + `apus.insumo_id` para expandir el APU en las vistas de costo y hereda el vínculo al promover nuevas versiones. Prompt 7d con ejemplo de poste enterrado (APUs de excavación, concreto y limpieza + poste y cuadrilla) | `0e002c8` |
 | 4.105 | `apu_repository.py`, `apu_tools.py`, `apu_builder.py`, `scripts/promocionar_apu.py`, `docs/prompt_apu.md`, `tests/test_lab_offline.py` | **Auxiliares de catálogo con precio (`AUX:<clave>`)**: los conceptos sin APU con precio manual/publicado (p. ej. partidas PU2026 como `10304-203`, `020237`, `10401-294`) se buscan con `tipo_opcional="auxiliar"` sin exponer el precio al LLM; al promover se crea/reutiliza un insumo `tipo='auxiliar'` y su precio en `insumo_precios` desde el concepto. Búsqueda normalizada sin acentos/puntuación (`f'c`, `T.M.A`) | `1c0597c` |
+| 4.106 | `docs/prompt_lain.md`, `README.md` | Registro del asistente **Lain** (generación de DXF a partir de prompts) en el equipo Apu/Tako/Lain; contrato JSON y reglas técnicas sin precios | `589b304` |
+| 4.107 | `setup_lab.py`, `apu_repository.py`, `apu_tools.py`, `apu_models.py`, `apu_builder.py`, `apu_cli.py`, `scripts/generar_lote_grupo_c.py`, `docs/prompt_apu.md`, `tests/test_lab_offline.py` | **Parte 1**: clon consistente de la nueva canónica (29,470 conceptos; 22,174 APUs ligados a auxiliar; 517 cuadrillas; 418 equipos; `canceleria_items` 102), `apus_similares.csv` con 22,170 APUs sin columnas financieras, `conceptos_sin_apu.csv` filtrado (5,379), `cola_grupo_c.csv` (862: 742 CONSOLIDADO + 120 ACUEDUCTO), `consultar_referencia_tecnica` en las 4 vistas técnicas nuevas con whitelist sin precios, y generador de lote con oráculo silencioso/semáforo/Excel | `f600285` |
+| 4.108 | `src/canceleria/model.py`, `src/canceleria/apu.py`, `src/canceleria/export_excel.py`, `apps/canceleria_app.py`, `tests/test_lab_offline.py` | **Parte 2**: paquete de cancelería sin LLM con 102 partidas/9 folios desde `canonico_lab.db`, auditoría (subtotales ±$0.05, banderas DOBLE V3.1, descripción/perfil, cambios de medidas/escuadra, duplicados), modelo paramétrico WLS por grupo técnico exacto (peso 1/PU, error global ~0.33%), APU editable con jornadas híbridas y jornales de `v_cuadrilla_costo_jornal`, Excel de 4 hojas con fórmulas dinámicas y app Streamlit con 2 pestañas (AppTest carga 102 filas sin excepción) | `655e7be` |
+| 4.109 | `src/apu_builder.py`, `docs/prompt_apu.md` | `max_tokens=8192` y regla 19b de concisión para evitar JSON truncado del LLM en conceptos largos del lote Grupo C; piloto `--limite 3` generó 2 borradores (1 bloqueado correctamente por guardrail de clave no autorizada), sin promover a producción | `655e7be` |
 
 ---
 
@@ -312,7 +316,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 84 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos, revisión legible, lógica de desperdicio, APUs como auxiliares y auxiliares de catálogo PU2026 |
+| ✅ Corregido | 88 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos, revisión legible, lógica de desperdicio, APUs como auxiliares, auxiliares de catálogo PU2026, Lain, sincronización Parte 1 y cancelería Parte 2 |
 | 🔴 Crítico | 0 | — |
 | 🟡 Alto | 0 | — |
 | 🟢 Medio | 0 | — |
