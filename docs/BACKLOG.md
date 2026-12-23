@@ -1,7 +1,7 @@
 # BACKLOG — Laboratorio APU (PU_LAB)
 
 > Fecha: 22/12/2026  
-> Último commit: `eb1a480`  
+> Último commit: `dfe5695`  
 > Ramas: `main`
 
 ---
@@ -77,6 +77,7 @@
 | A-06 | `apu_repository.py` | `apu_correccion` es append-only: cada corrección inserta una fila nueva con su fecha, sin sobrescribir; `listar_correcciones` devuelve el historial completo ordenado. Cubierto por prueba en `tests/test_lab_offline.py` | `6099c87` |
 | 4.76/4.77 | `apu_hooks.py` | Hooks muertos `before_tool`/`after_tool`/`ejecutar_promocion` eliminados: las tools ya registran `tool_call`/`tool_result` internamente y la promoción real vive en `scripts/promocionar_apu.py` | `6099c87` |
 | 4.102 | `apu_cli.py`, `docs/prompt_apu.md`, `README.md` | Nuevo comando `/revisar [código]` con descripciones completas, cantidades/rendimientos, notas, supuestos, alertas y pendientes sin truncar; prompt indica reutilizar insumos `auxiliar` existentes para subprocesos completos | `eb1a480` |
+| 4.103 | `docs/prompt_apu.md` | Regla 8b: verificar si la cantidad del APU análogo ya incluye desperdicio antes de usar `factor_desperdicio` (evita doble conteo, p. ej. 0.37 hoja/m2 ya incluye ~10%) y duplicar solo los componentes que corresponden al cambiar a dos caras | `dfe5695` |
 
 ---
 
@@ -309,7 +310,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 81 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos y revisión legible |
+| ✅ Corregido | 82 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos, revisión legible y lógica de desperdicio |
 | 🔴 Crítico | 0 | — |
 | 🟡 Alto | 0 | — |
 | 🟢 Medio | 0 | — |
