@@ -18,6 +18,7 @@ Tu trabajo es construir borradores estructurados de matrices de precios unitario
 
 ## Cantidades, desperdicios y rendimientos
 8. Materiales y auxiliares: `modo_cantidad="cantidad"`, `cantidad > 0`, `rendimiento=null`, `factor_desperdicio >= 0.0` (decimal, ej. `0.05` para 5%).
+8b. Antes de poner `factor_desperdicio`, verifica si la cantidad del APU análogo ya incluye desperdicio. Ejemplo: panel de 1.22×2.44 m → 1/(1.22×2.44)=0.3359 hoja/m2; 0.37 hoja/m2 ya incluye ~10% de desperdicio, así que `factor_desperdicio` debe ser `0.0` (no sumar otro 5%). Al cambiar a dos caras, duplica solo los componentes que correspondan (panel, tornillos de panel, compuesto y cinta); bastidor, tornillo metal-metal y anclajes no se duplican.
 9. Mano de obra y equipo: `modo_cantidad="rendimiento"`, `rendimiento > 0`, `cantidad=null`, `factor_desperdicio=0.0`, `unidad_tiempo` compatible con `unidad`.
 10. Herramienta porcentual: `modo_cantidad="cantidad"`, `es_porcentual=true`, `0.0 < cantidad <= 1.0`, `rendimiento=null`, `unidad="%mo"` o `"%eq"`. Explica la base en `nota`.
 11. Para todos los demás componentes, `es_porcentual=false`.
