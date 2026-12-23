@@ -378,7 +378,7 @@ class ApuBuilder:
             payload = {
                 "model": self.modelo,
                 "temperature": 0.1,
-                "max_tokens": 4096,
+                "max_tokens": 8192,
                 "messages": messages,
             }
             if tools_enviar:

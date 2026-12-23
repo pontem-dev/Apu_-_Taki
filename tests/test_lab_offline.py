@@ -810,5 +810,212 @@ class LabTestCase(unittest.TestCase):
         )
 
 
+class CanceleriaTestCase(unittest.TestCase):
+    """Parte 2: modelo paramétrico WLS, auditoría, APU sin LLM y app Streamlit."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from src.canceleria import apu, model
+        cls.model = model
+        cls.apu = apu
+        cls.partidas = model.cargar_partidas()
+        cls.auditadas = model.auditar_partidas(cls.partidas)
+        cls.modelo = model.calibrar_modelo(cls.auditadas)
+
+    def test_102_partidas_9_folios_y_subtotales_005(self) -> None:
+        self.assertEqual(len(self.partidas), 102)
+        folios = {p["folio"] for p in self.partidas}
+        self.assertEqual(len(folios), 9)
+        self.assertEqual(folios, set(self.model.SUBTOTALES_PDF_ESPERADOS.keys()))
+        subtotales = self.model.validar_subtotales(self.partidas)
+        self.assertEqual(len(subtotales), 9)
+        for s in subtotales:
+            self.assertTrue(s["cuadra"], s)
+            self.assertLessEqual(abs(s["diferencia"]), 0.05, s)
+        # Alterar un importe en $1 debe marcar el folio como no válido
+        alteradas = [dict(p) for p in self.partidas]
+        alteradas[0]["importe"] = float(alteradas[0]["importe"]) + 1.0
+        subs_mal = self.model.validar_subtotales(alteradas)
+        self.assertTrue(any(not s["cuadra"] and abs(s["diferencia"]) > 0.05 for s in subs_mal))
+
+        for p in self.partidas[:5]:
+            self.assertEqual(p["area_u_m2"], round(p["ancho_m"] * p["alto_m"], 4))
+            self.assertEqual(p["area_t_m2"], round(p["area_u_m2"] * p["cant"], 4))
+            self.assertEqual(p["perim_t_ml"], round(2 * (p["ancho_m"] + p["alto_m"]) * p["cant"], 2))
+            self.assertIsNotNone(p["familia"])
+            self.assertIsNotNone(p["precio_m2"])
+
+    def test_auditoria_banderas_visibles(self) -> None:
+        self.assertEqual(len(self.auditadas), 102)
+        banderas = [b for p in self.auditadas for b in p["banderas"]]
+        self.assertIn("DOBLE_EN_V3_1", banderas)
+        self.assertIn("DESCRIPCION_PERFIL_INCONSISTENTE", banderas)
+        self.assertIn("POSIBLE_DUPLICADO", banderas)
+        self.assertIn("CAMBIO_MEDIDAS_ENTRE_VERSIONES", banderas)
+        self.assertIn("CAMBIO_ESCUADRA_ENTRE_VERSIONES", banderas)
+        self.assertEqual(sum(1 for b in banderas if b == "DOBLE_EN_V3_1"), 2)
+        # Nada se oculta ni se fusiona: siguen las 102 partidas
+        self.assertEqual(sum(1 for p in self.auditadas if "banderas" in p), 102)
+        dobles = [
+            p for p in self.auditadas
+            if "V3.1" in str(p.get("archivo_pdf", "")).upper()
+            and str(p.get("acristalamiento", "")).upper() == "DOBLE"
+        ]
+        self.assertTrue(all("DOBLE_EN_V3_1" in p["banderas"] for p in dobles))
+
+    def test_modelo_wls_estricto_y_prediccion(self) -> None:
+        from src.canceleria.model import clave_grupo, familia_canceleria
+
+        self.assertGreaterEqual(len(self.modelo.grupos), 10)
+        error_global = self.modelo.error_medio_global_pct(self.auditadas)
+        self.assertLess(error_global, 8.26, f"Error medio global {error_global}%")
+
+        for key, coef in self.modelo.grupos.items():
+            esperados = [
+                p for p in self.auditadas
+                if clave_grupo(
+                    p["perfil"], p["cristal"], p["acristalamiento"],
+                    p["familia"] or familia_canceleria(p["descripcion"]),
+                ) == key
+            ]
+            self.assertEqual(coef.n, len(esperados), key)
+            self.assertTrue(all(v == v for v in (coef.c_tipo, coef.c_perfil_ml, coef.c_perfil_m2, coef.c_vidrio_m2)))
+            self.assertGreaterEqual(coef.c_area_total, 0)
+            self.assertIn(coef.metodo, ("wls_3", "wls_2", "directo_area"))
+            self.assertLess(coef.error_medio_pct, 10.0, key)
+
+        p0 = self.auditadas[0]
+        pred = self.modelo.predecir(
+            p0["perfil"], p0["cristal"], p0["acristalamiento"], p0["familia"],
+            p0["ancho_m"], p0["alto_m"], p0["cant"],
+        )
+        self.assertIsNotNone(pred)
+        coef = self.modelo.coeficientes(p0["perfil"], p0["cristal"], p0["acristalamiento"], p0["familia"])
+        esperado = (
+            coef.c_tipo
+            + 2 * (p0["ancho_m"] + p0["alto_m"]) * coef.c_perfil_ml
+            + (p0["ancho_m"] * p0["alto_m"]) * (coef.c_perfil_m2 + coef.c_vidrio_m2)
+        )
+        self.assertAlmostEqual(pred["precio_unitario_sin_iva"], round(esperado, 2), places=2)
+        self.assertAlmostEqual(pred["rango_min"], round(pred["precio_unitario_sin_iva"] * 0.9, 2), places=2)
+        self.assertAlmostEqual(pred["rango_max"], round(pred["precio_unitario_sin_iva"] * 1.1, 2), places=2)
+
+        # No mezclar grupos: combinación técnica inexistente devuelve None
+        self.assertIsNone(self.modelo.predecir(
+            "Perfil inexistente", "Cristal inexistente", "TRIPLE", "FAMILIA X", 1.0, 1.0
+        ))
+        self.assertNotEqual(
+            familia_canceleria("VENTANA FIJA (EN ESCUADRA)"),
+            familia_canceleria("VENTANA FIJA"),
+        )
+        self.assertNotEqual(
+            familia_canceleria("VENTANA CORREDIZA 2 HOJAS"),
+            familia_canceleria("VENTANA CORREDIZA"),
+        )
+
+    def test_apu_canceleria_cantidades_independientes_salario(self) -> None:
+        from src.canceleria.apu import ParametrosAPU, calcular_apu, calcular_cantidades, obtener_jornales_referencia
+
+        p_base = ParametrosAPU(
+            salario_jornada_aluminero=1000.0,
+            salario_jornada_vidriero=800.0,
+            herramienta_menor_pct=0.03,
+            indirectos_pct=0.10,
+            utilidad_pct=0.10,
+            iva_pct=0.16,
+            jor_m2_aluminero=0.167,
+            jor_pieza_min_aluminero=0.25,
+            jor_m2_vidriero=0.08,
+            jor_pieza_min_vidriero=0.125,
+            costo_perfil_ml=100.0,
+            costo_vidrio_m2=300.0,
+        )
+        p_otro = ParametrosAPU(**{**p_base.como_dict(), "salario_jornada_aluminero": 5000.0, "salario_jornada_vidriero": 4000.0})
+        c1 = calcular_cantidades(1.20, 1.50, 2.0, p_base)
+        c2 = calcular_cantidades(1.20, 1.50, 2.0, p_otro)
+        self.assertEqual(c1, c2)
+        self.assertEqual(c1["area_m2"], round(1.2 * 1.5 * 2, 4))
+        self.assertEqual(c1["perim_ml"], round(2 * (1.2 + 1.5) * 2, 2))
+        self.assertAlmostEqual(c1["jornadas_aluminero"], round(max(2 * 0.25, 3.6 * 0.167), 4), places=4)
+        self.assertAlmostEqual(c1["jornadas_vidriero"], round(max(2 * 0.125, 3.6 * 0.08), 4), places=4)
+
+        # Piso por pieza chica vs piso por área en pieza grande
+        c_chica = calcular_cantidades(0.20, 0.30, 1.0, p_base)
+        self.assertEqual(c_chica["jornadas_aluminero"], 0.25)
+        self.assertEqual(c_chica["jornadas_vidriero"], 0.125)
+        c_grande = calcular_cantidades(3.0, 3.0, 1.0, p_base)
+        self.assertAlmostEqual(c_grande["jornadas_aluminero"], round(9.0 * 0.167, 4), places=4)
+        self.assertAlmostEqual(c_grande["jornadas_vidriero"], round(9.0 * 0.08, 4), places=4)
+
+        r1 = calcular_apu(1.20, 1.50, 2.0, p_base)
+        r2 = calcular_apu(1.20, 1.50, 2.0, p_otro)
+        self.assertEqual(r1["cantidades"], r2["cantidades"])
+        self.assertNotEqual(r1["costo_mano_obra"], r2["costo_mano_obra"])
+        self.assertAlmostEqual(
+            r1["precio_sin_iva"],
+            round(r1["subtotal_directo"] + r1["indirectos"] + r1["utilidad"], 2),
+            places=2,
+        )
+        self.assertAlmostEqual(r1["iva"], round(r1["precio_sin_iva"] * 0.16, 2), places=2)
+        self.assertAlmostEqual(r1["precio_con_iva"], round(r1["precio_sin_iva"] + r1["iva"], 2), places=2)
+        self.assertEqual(len(r1["lineas"]), 5)
+
+        ref = obtener_jornales_referencia()
+        self.assertIsNotNone(ref["aluminero"])
+        self.assertIsNotNone(ref["vidriero"])
+        self.assertGreater(float(ref["aluminero"]["costo_jornal"]), 0)
+
+    def test_export_excel_4_hojas_y_respaldo(self) -> None:
+        import tempfile
+        import openpyxl
+
+        from src.canceleria.export_excel import exportar_libro_canceleria
+
+        tmp = Path(tempfile.mkdtemp(prefix="canc_test_"))
+        try:
+            ruta = tmp / "canceria.xlsx"
+            exportar_libro_canceleria(self.auditadas, self.modelo, ruta)
+            self.assertTrue(ruta.exists())
+            wb = openpyxl.load_workbook(ruta, data_only=False)
+            self.assertEqual(
+                wb.sheetnames,
+                ["Resumen", "Catálogo 102 Partidas", "Paramétrico por Grupo", "Calculadora APU"],
+            )
+            self.assertEqual(wb["Catálogo 102 Partidas"].max_row, 103)
+            for nombre in wb.sheetnames:
+                ws = wb[nombre]
+                formulas = [
+                    c.value for row in ws.iter_rows() for c in row
+                    if isinstance(c.value, str) and c.value.startswith("=")
+                ]
+                self.assertTrue(formulas, f"La hoja {nombre} debe tener fórmulas dinámicas")
+            self.assertTrue(str(wb["Calculadora APU"]["B45"].value).startswith("="))
+
+            csv_path = tmp / "respaldo.csv"
+            json_path = tmp / "respaldo.json"
+            self.model.exportar_respaldo_csv(self.auditadas, csv_path)
+            self.model.exportar_respaldo_json(self.auditadas, json_path)
+            cargadas_csv = self.model.cargar_respaldo_csv(csv_path)
+            cargadas_json = self.model.cargar_respaldo_json(json_path)
+            self.assertEqual(len(cargadas_csv), 102)
+            self.assertEqual(len(cargadas_json), 102)
+            self.assertEqual(cargadas_csv[0]["folio"], self.auditadas[0]["folio"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_app_streamlit_carga_102_partidas(self) -> None:
+        from streamlit.testing.v1 import AppTest
+
+        app_path = LAB_DIR / "apps" / "canceleria_app.py"
+        at = AppTest.from_file(str(app_path), default_timeout=30)
+        at.run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(len(at.tabs), 2)
+        self.assertGreaterEqual(len(at.dataframe), 2)
+        self.assertEqual(len(at.dataframe[0].value), 102)
+        # La combinación inicial del simulador debe existir (sin warning de grupo inexistente)
+        self.assertEqual(len(at.warning), 0, [w.value for w in at.warning])
+
+
 if __name__ == "__main__":
     unittest.main()

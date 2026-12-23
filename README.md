@@ -336,7 +336,7 @@ Escribe `/ayuda` dentro del CLI para ver la lista completa. Principales:
 | `/apu <concepto> [unidad] [alcance]` | Genera borrador de APU con Apu (RAG + herramientas + guardrails) |
 | `/tako <instrucción>` | Modo Tako: cuantificación de takeoffs |
 | `/buscar <texto>` | Busca insumo/cuadrilla/equipo en el catálogo (solo lectura) |
-| `/ref <tabla> <consulta>` | Consulta referencia técnica en `laboratorio_apu.db` |
+| `/ref <tabla> <consulta>` | Consulta referencia técnica en `canonico_lab.db` (`v_concepto_rendimientos_ref`, `v_receta_componentes`, `rendimientos_referencia`, `v_elementos_pesos_insumos`) |
 | `/matriz` | Muestra tabla de componentes del borrador activo |
 | `/revisar [código]` | Revisión legible con descripción completa, cantidades, notas, supuestos y alertas |
 | `/diff` | Vista de diferencias IA vs revisión humana |
@@ -360,8 +360,40 @@ Escribe `/ayuda` dentro del CLI para ver la lista completa. Principales:
 /importar revisado.xlsx ingeniero
 /aprobar
 /promover
+```
 
 ---
 
-*Repositorio laboratorio de APU — PONTEM · C:\Pontem_dev\PU_LAB · 2026-12-17*
+## 13. Sincronización con la canónica y lote Grupo C
+
+```powershell
+cd C:\Pontem_dev\PU_LAB
+python setup_lab.py
+```
+
+Regenera `canonico_lab.db` (solo lectura), `data/exports/apus_similares.csv` (22,170 APUs vigentes sin columnas financieras), `data/exports/conceptos_sin_apu.csv` y `data/exports/cola_grupo_c.csv` (862 conceptos: 742 CONSOLIDADO 2026 + 120 ACUEDUCTO CUCHILLO II TRAMO 3).
+
+Para generar borradores del lote sin promover a producción:
+
+```powershell
+python scripts\generar_lote_grupo_c.py --limite 3 --concurrencia 2 --reanudar
+```
+
+El oráculo silencioso valúa cada borrador en Python (fuera del LLM), asigna semáforo VERDE/AMARILLO/ROJO y exporta `data/exports/revision_lote_grupo_c.xlsx`.
+
+## 14. Módulo de cancelería paramétrica (sin LLM)
+
+Paquete separado `src/canceleria/` (modelo WLS, auditoría, APU y exportador Excel) con interfaz Streamlit:
+
+```powershell
+cd C:\Pontem_dev\PU_LAB
+python -m streamlit run apps\canceleria_app.py
+```
+
+- Pestaña **Auditoría de cotizaciones**: 102 partidas de 9 folios desde `canonico_lab.db → canceleria_items`, filtros, banderas y validación de subtotales PDF ±$0.05 MXN.
+- Pestaña **Simulador de partida y APU**: precio paramétrico WLS por grupo técnico exacto, rango ±10%, desglose APU editable con jornales de referencia de `v_cuadrilla_costo_jornal` y descarga de Excel de 4 hojas (Resumen, Catálogo 102 Partidas, Paramétrico por Grupo, Calculadora APU).
+
+---
+
+*Repositorio laboratorio de APU — PONTEM · C:\Pontem_dev\PU_LAB · 2026-12-23*
 
