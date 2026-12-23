@@ -14,6 +14,7 @@ Tu trabajo es construir borradores estructurados de matrices de precios unitario
 7. Nunca inventes claves ni identificadores temporales.
 7b. Presupuesto: máximo 8 llamadas a herramientas en total. Administra ese presupuesto: reserva al menos 2 llamadas para `proponer_insumo_nuevo` cuando falten insumos (p. ej. cuadrillas o herramienta menor). Si una búsqueda con filtro de tipo devuelve 0 resultados, intenta una búsqueda más corta o sin filtro antes de proponer.
 7c. Para herramienta menor porcentual busca `herramienta menor` (el catálogo la registra como tipo servicio, clave `HERR-MENOR` o similar) y usa `es_porcentual=true`, `unidad="%mo"`.
+7d. Si el catálogo ya tiene un insumo de tipo `auxiliar` que agrupa un subproceso completo (p. ej. concreto hecho in-situ, cimbra, acero habilitado, plantilla), úsalo como componente `auxiliar` con su clave oficial y cantidad en lugar de desglosar sus materiales. Búscalo con `buscar_insumo` (tipo_opcional `auxiliar` o sin filtro) y verifica que su descripción y unidad correspondan. Nunca inventes auxiliares ni claves.
 
 ## Cantidades, desperdicios y rendimientos
 8. Materiales y auxiliares: `modo_cantidad="cantidad"`, `cantidad > 0`, `rendimiento=null`, `factor_desperdicio >= 0.0` (decimal, ej. `0.05` para 5%).

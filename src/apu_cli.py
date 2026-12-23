@@ -37,6 +37,7 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.layout import Layout
@@ -187,6 +188,74 @@ def render_matriz(sesion: SesionCLI) -> Panel:
             f"{c.get('confianza', 0):.2f}",
         )
     return Panel(tabla, title="Matriz de componentes (APU)", border_style="magenta")
+
+
+def imprimir_revision(datos: dict) -> None:
+    """Muestra el borrador en formato legible para revisión humana (sin truncar)."""
+    payload = json.loads(datos["payload_json"])
+    encabezado = (
+        f"[bold]{escape(str(datos.get('concepto') or ''))}[/bold]\n"
+        f"Código: {escape(str(datos.get('borrador_codigo') or ''))} | "
+        f"Clave: {escape(str(datos.get('clave_concepto') or '—'))} | "
+        f"Unidad: {escape(str(datos.get('unidad') or ''))} | "
+        f"Alcance: {escape(str(datos.get('alcance') or ''))} | "
+        f"Estado: {escape(str(datos.get('estado') or ''))} | "
+        f"Confianza: {datos.get('confianza_global', 0):.2f}"
+    )
+    if datos.get("base_similar_id"):
+        encabezado += f"\nAPU análogo: {escape(str(datos['base_similar_id']))}"
+    console.print(Panel(encabezado, title="Revisión del borrador", border_style="cyan"))
+
+    componentes = payload.get("componentes", [])
+    for i, c in enumerate(componentes, start=1):
+        clave = c.get("clave") or c.get("id_temporal") or "SIN CLAVE"
+        extra = ""
+        if c.get("es_porcentual"):
+            extra += " | PORCENTUAL"
+        if c.get("es_estimado"):
+            extra += " | ESTIMADO"
+        if c.get("requiere_revision"):
+            extra += " | REQUIERE REVISIÓN"
+        console.print(
+            f"[bold]{i:2d}.[/bold] [cyan]{escape(str(c.get('tipo') or ''))}[/cyan] "
+            f"[green]{escape(str(clave))}[/green] "
+            f"[bold]{escape(str(c.get('descripcion') or ''))}[/bold]"
+        )
+        if c.get("modo_cantidad") == "rendimiento":
+            unidad_base = str(c.get("unidad") or "")
+            unidad_tiempo = str(c.get("unidad_tiempo") or "")
+            if unidad_base and unidad_tiempo and unidad_tiempo != unidad_base and "/" not in unidad_tiempo:
+                unidad_medida = f"{unidad_base}/{unidad_tiempo}"
+            else:
+                unidad_medida = unidad_tiempo or unidad_base
+            medida = f"Rendimiento: {c.get('rendimiento')} {unidad_medida}".strip()
+        else:
+            medida = f"Cantidad: {c.get('cantidad')} {c.get('unidad') or ''}"
+        desperdicio = float(c.get("factor_desperdicio") or 0.0) * 100
+        console.print(
+            f"    {escape(medida)} | Desperdicio: {desperdicio:g}% | "
+            f"Confianza: {float(c.get('confianza') or 0.0):.2f}{extra}",
+            highlight=False,
+        )
+        if c.get("nota"):
+            console.print(f"    [dim]Nota: {escape(str(c['nota']))}[/dim]")
+
+    if payload.get("supuestos"):
+        console.print("\n[bold]Supuestos:[/bold]")
+        for s in payload["supuestos"]:
+            console.print(f"  - {escape(str(s))}")
+    if payload.get("alertas"):
+        console.print("\n[bold]Alertas:[/bold]")
+        for a in payload["alertas"]:
+            console.print(f"  - {escape(str(a))}")
+    pendientes = listar_insumos_pendientes(borrador_id=datos.get("id"))
+    if pendientes:
+        console.print("\n[bold yellow]Insumos pendientes:[/bold yellow]")
+        for p in pendientes:
+            console.print(
+                f"  - {escape(str(p.get('id_temporal') or ''))} ({escape(str(p.get('tipo') or ''))}, "
+                f"{escape(str(p.get('unidad') or ''))}): {escape(str(p.get('descripcion') or ''))}"
+            )
 
 
 def render_borradores_lista(borradores: list[dict]) -> Panel:
@@ -536,6 +605,20 @@ def main() -> None:
                 sesion.agregar_stream(f"Cargado borrador {argumento} (estado: {datos['estado']})")
                 continue
 
+            elif comando == "/revisar":
+                codigo = argumento.strip() or sesion.borrador_actual_codigo
+                if not codigo:
+                    console.print("[red]Uso: /revisar [código_borrador][/red]")
+                    continue
+                datos = obtener_borrador_por_codigo(codigo)
+                if not datos:
+                    console.print(f"[red]Borrador no encontrado: {codigo}[/red]")
+                    continue
+                sesion.borrador_actual_codigo = codigo
+                sesion.borrador_actual_payload = json.loads(datos["payload_json"])
+                imprimir_revision(datos)
+                continue
+
             elif comando == "/ayuda" or comando == "/help":
                 consola_ayuda = Table(title="Comandos disponibles", show_header=True, header_style="bold green")
                 consola_ayuda.add_column("Comando", style="cyan")
@@ -546,6 +629,7 @@ def main() -> None:
                     ("/buscar <texto>", "Buscar insumo/cuadrilla/equipo en catálogo"),
                     ("/ref <tabla> <consulta>", "Consultar referencia técnica (rendimiento/consumo)"),
                     ("/matriz", "Mostrar matriz de componentes del borrador activo"),
+                    ("/revisar [código]", "Revisión legible con descripciones completas, notas y alertas"),
                     ("/diff", "Ver diferencias IA vs revisión humana"),
                     ("/exportar [archivo.xlsx]", "Exportar borrador activo a Excel"),
                     ("/importar <archivo.xlsx>", "Importar Excel revisado y registrar deltas"),

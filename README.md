@@ -336,6 +336,7 @@ Escribe `/ayuda` dentro del CLI para ver la lista completa. Principales:
 | `/buscar <texto>` | Busca insumo/cuadrilla/equipo en el catálogo (solo lectura) |
 | `/ref <tabla> <consulta>` | Consulta referencia técnica en `laboratorio_apu.db` |
 | `/matriz` | Muestra tabla de componentes del borrador activo |
+| `/revisar [código]` | Revisión legible con descripción completa, cantidades, notas, supuestos y alertas |
 | `/diff` | Vista de diferencias IA vs revisión humana |
 | `/exportar [archivo.xlsx]` | Exporta borrador activo a Excel |
 | `/importar <archivo.xlsx> [revisado_por]` | Importa Excel revisado y registra deltas en `apu_correccion` |
