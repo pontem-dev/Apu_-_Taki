@@ -1,7 +1,7 @@
 # BACKLOG — Laboratorio APU (PU_LAB)
 
 > Fecha: 23/12/2026  
-> Último commit: `655e7be`  
+> Último commit: `e8bf4c1`  
 > Ramas: `main`
 
 ---
@@ -84,6 +84,7 @@
 | 4.107 | `setup_lab.py`, `apu_repository.py`, `apu_tools.py`, `apu_models.py`, `apu_builder.py`, `apu_cli.py`, `scripts/generar_lote_grupo_c.py`, `docs/prompt_apu.md`, `tests/test_lab_offline.py` | **Parte 1**: clon consistente de la nueva canónica (29,470 conceptos; 22,174 APUs ligados a auxiliar; 517 cuadrillas; 418 equipos; `canceleria_items` 102), `apus_similares.csv` con 22,170 APUs sin columnas financieras, `conceptos_sin_apu.csv` filtrado (5,379), `cola_grupo_c.csv` (862: 742 CONSOLIDADO + 120 ACUEDUCTO), `consultar_referencia_tecnica` en las 4 vistas técnicas nuevas con whitelist sin precios, y generador de lote con oráculo silencioso/semáforo/Excel | `f600285` |
 | 4.108 | `src/canceleria/model.py`, `src/canceleria/apu.py`, `src/canceleria/export_excel.py`, `apps/canceleria_app.py`, `tests/test_lab_offline.py` | **Parte 2**: paquete de cancelería sin LLM con 102 partidas/9 folios desde `canonico_lab.db`, auditoría (subtotales ±$0.05, banderas DOBLE V3.1, descripción/perfil, cambios de medidas/escuadra, duplicados), modelo paramétrico WLS por grupo técnico exacto (peso 1/PU, error global ~0.33%), APU editable con jornadas híbridas y jornales de `v_cuadrilla_costo_jornal`, Excel de 4 hojas con fórmulas dinámicas y app Streamlit con 2 pestañas (AppTest carga 102 filas sin excepción) | `655e7be` |
 | 4.109 | `src/apu_builder.py`, `docs/prompt_apu.md` | `max_tokens=8192` y regla 19b de concisión para evitar JSON truncado del LLM en conceptos largos del lote Grupo C; piloto `--limite 3` generó 2 borradores (1 bloqueado correctamente por guardrail de clave no autorizada), sin promover a producción | `655e7be` |
+| 4.110 | `apps/laboratorio_app.py`, `.streamlit/config.toml`, `README.md`, `tests/test_lab_offline.py` | Front end Streamlit principal con cambio entre **Apu / Tako / Lain** (Apu como foco): generación, matriz, supuestos/alertas, pendientes con resolución, validación, aprobación/rechazo, bitácora/diff, Excel y promoción controlada; Tako conectado a `modo_tako`; Lain registrado con estatus y prompt visible. AppTest valida conmutación y 20/20 pruebas | `e8bf4c1` |
 
 ---
 
@@ -316,7 +317,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 88 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos, revisión legible, lógica de desperdicio, APUs como auxiliares, auxiliares de catálogo PU2026, Lain, sincronización Parte 1 y cancelería Parte 2 |
+| ✅ Corregido | 89 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos, revisión legible, lógica de desperdicio, APUs como auxiliares, auxiliares de catálogo PU2026, Lain, sincronización Parte 1, cancelería Parte 2 y front end |
 | 🔴 Crítico | 0 | — |
 | 🟡 Alto | 0 | — |
 | 🟢 Medio | 0 | — |
