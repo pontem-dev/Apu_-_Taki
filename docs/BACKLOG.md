@@ -1,7 +1,7 @@
 # BACKLOG — Laboratorio APU (PU_LAB)
 
 > Fecha: 22/12/2026  
-> Último commit: `0e002c8`  
+> Último commit: `1c0597c`  
 > Ramas: `main`
 
 ---
@@ -79,6 +79,7 @@
 | 4.102 | `apu_cli.py`, `docs/prompt_apu.md`, `README.md` | Nuevo comando `/revisar [código]` con descripciones completas, cantidades/rendimientos, notas, supuestos, alertas y pendientes sin truncar; prompt indica reutilizar insumos `auxiliar` existentes para subprocesos completos | `eb1a480` |
 | 4.103 | `docs/prompt_apu.md` | Regla 8b: verificar si la cantidad del APU análogo ya incluye desperdicio antes de usar `factor_desperdicio` (evita doble conteo, p. ej. 0.37 hoja/m2 ya incluye ~10%) y duplicar solo los componentes que corresponden al cambiar a dos caras | `dfe5695` |
 | 4.104 | `apu_repository.py`, `apu_tools.py`, `apu_builder.py`, `scripts/promocionar_apu.py`, `docs/prompt_apu.md`, `tests/test_lab_offline.py` | **Cualquier APU existente puede usarse como auxiliar** (`APU:<codigo>`): `buscar_insumo(tipo_opcional="auxiliar")` devuelve APUs vigentes y los autoriza; validación pre-promoción acepta la referencia; la promoción crea/vincula el insumo `tipo='auxiliar'` + `apus.insumo_id` para expandir el APU en las vistas de costo y hereda el vínculo al promover nuevas versiones. Prompt 7d con ejemplo de poste enterrado (APUs de excavación, concreto y limpieza + poste y cuadrilla) | `0e002c8` |
+| 4.105 | `apu_repository.py`, `apu_tools.py`, `apu_builder.py`, `scripts/promocionar_apu.py`, `docs/prompt_apu.md`, `tests/test_lab_offline.py` | **Auxiliares de catálogo con precio (`AUX:<clave>`)**: los conceptos sin APU con precio manual/publicado (p. ej. partidas PU2026 como `10304-203`, `020237`, `10401-294`) se buscan con `tipo_opcional="auxiliar"` sin exponer el precio al LLM; al promover se crea/reutiliza un insumo `tipo='auxiliar'` y su precio en `insumo_precios` desde el concepto. Búsqueda normalizada sin acentos/puntuación (`f'c`, `T.M.A`) | `1c0597c` |
 
 ---
 
@@ -311,7 +312,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 83 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos, revisión legible, lógica de desperdicio y APUs como auxiliares |
+| ✅ Corregido | 84 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos, revisión legible, lógica de desperdicio, APUs como auxiliares y auxiliares de catálogo PU2026 |
 | 🔴 Crítico | 0 | — |
 | 🟡 Alto | 0 | — |
 | 🟢 Medio | 0 | — |
