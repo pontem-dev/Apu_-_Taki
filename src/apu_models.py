@@ -201,6 +201,13 @@ class ProponerInsumoNuevoArgs(BaseModel):
 
 
 class ConsultarReferenciaTecnicaArgs(BaseModel):
-    tabla: Literal["rendimiento_referencia", "consumo_perfil_acero"]
+    tabla: Literal[
+        "v_concepto_rendimientos_ref",
+        "v_receta_componentes",
+        "rendimientos_referencia",
+        "v_elementos_pesos_insumos",
+        "rendimiento_referencia",
+        "consumo_perfil_acero",
+    ]
     consulta: str = Field(min_length=2)
     familia_perfil: Optional[FamiliaPerfil] = None

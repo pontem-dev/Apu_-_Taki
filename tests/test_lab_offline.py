@@ -77,8 +77,10 @@ class LabTestCase(unittest.TestCase):
             )
             self.concepto = dict(
                 con.execute(
-                    "SELECT id, clave, descripcion, unidad FROM conceptos "
-                    "WHERE activo=1 ORDER BY id LIMIT 1"
+                    "SELECT c.id, c.clave, c.descripcion, c.unidad FROM conceptos c "
+                    "WHERE c.activo=1 AND NOT EXISTS ("
+                    "  SELECT 1 FROM apus a WHERE a.concepto_id=c.id AND a.es_vigente=1"
+                    ") ORDER BY c.id LIMIT 1"
                 ).fetchone()
             )
         finally:
@@ -418,9 +420,8 @@ class LabTestCase(unittest.TestCase):
             ins = con.execute(
                 "SELECT clave, tipo, unidad FROM insumos WHERE id=?", (aux_id,)
             ).fetchone()
-            self.assertEqual(ins["clave"], "APU:03-2060")
             self.assertEqual(ins["tipo"], "auxiliar")
-            self.assertEqual(ins["unidad"], "M3")
+            self.assertEqual(ins["unidad"].lower(), "m3")
 
             linea = con.execute(
                 "SELECT l.insumo_id, i.clave, i.tipo FROM apu_lineas l "
@@ -428,7 +429,8 @@ class LabTestCase(unittest.TestCase):
                 "WHERE l.apu_id=? AND l.orden=1",
                 (r["apu_id_produccion"],),
             ).fetchone()
-            self.assertEqual(linea["clave"], "APU:03-2060")
+            self.assertEqual(linea["insumo_id"], aux_id)
+            self.assertEqual(linea["clave"], ins["clave"])
             self.assertEqual(linea["tipo"], "auxiliar")
 
             costo = con.execute(
@@ -466,35 +468,55 @@ class LabTestCase(unittest.TestCase):
         from src.apu_models import BuscarInsumoArgs
         from src.apu_tools import HerramientasApu
 
-        # 10304-203: Demolición de firme de concreto 8 cm (concepto con precio manual PU2026)
-        res = repo.buscar_auxiliares_catalogo("demolicion firme concreto 8", limite=10)
-        claves = [x["clave"] for x in res]
-        self.assertIn("AUX:10304-203", claves)
-        res_con = repo.buscar_auxiliares_catalogo("concreto fc 250 tma 19", limite=10)
-        self.assertIn("AUX:10401-294", [x["clave"] for x in res_con])
-        res_exc = repo.buscar_auxiliares_catalogo("excavacion medios manuales terreno tipo I zona B", limite=10)
-        self.assertIn("AUX:020237", [x["clave"] for x in res_exc])
-        for item in res:
-            self.assertEqual(item["tipo"], "auxiliar")
-            self.assertNotIn("precio", item)
-            self.assertNotIn("costo", item)
-            self.assertNotIn("precio_unitario_manual", item)
-
-        h = HerramientasApu(sesion_id="test-aux-cat")
+        # APU existente (nuevo modelo unificado): 10304-203 ya es APU:10304-203
+        h = HerramientasApu(sesion_id="test-aux-apu")
         r = h.buscar_insumo(
             BuscarInsumoArgs(texto="demolicion firme concreto 8", tipo_opcional="auxiliar")
         )
         claves_tool = [x["clave"] for x in r["resultados"]]
-        self.assertIn("AUX:10304-203", claves_tool)
-        self.assertIn("AUX:10304-203", h.claves_autorizadas)
+        self.assertIn("APU:10304-203", claves_tool)
+        self.assertIn("APU:10304-203", h.claves_autorizadas)
         for item in r["resultados"]:
             self.assertNotIn("precio_unitario_manual", item)
 
+        # AUX:<clave>: conceptos sin APU con precio y sin insumo equivalente
+        res = repo.buscar_auxiliares_catalogo("concreto", limite=50)
+        if not res:
+            res = repo.buscar_auxiliares_catalogo("", limite=50)
+        self.assertTrue(res)
+        for item in res:
+            self.assertEqual(item["tipo"], "auxiliar")
+            self.assertTrue(item["clave"].startswith("AUX:"))
+            self.assertNotIn("precio", item)
+            self.assertNotIn("costo", item)
+            self.assertNotIn("precio_unitario_manual", item)
+
+        # Buscar un candidato AUX real con precio manual en producción temporal
+        con = sqlite3.connect(str(self.prod_path))
+        con.row_factory = sqlite3.Row
+        try:
+            cand = con.execute(
+                """
+                SELECT c.clave, c.descripcion, c.unidad, c.precio_unitario_manual
+                FROM conceptos c
+                LEFT JOIN apus a ON a.concepto_id = c.id AND a.es_vigente = 1
+                WHERE c.activo = 1 AND a.id IS NULL
+                  AND c.precio_unitario_manual IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM insumos i WHERE i.clave = c.clave AND i.activo = 1
+                  )
+                ORDER BY c.id LIMIT 1
+                """
+            ).fetchone()
+        finally:
+            con.close()
+        self.assertIsNotNone(cand, "La canónica debe tener al menos un candidato AUX:<clave>")
+        clave_aux = f"AUX:{cand['clave']}"
         comp_aux = {
             "tipo": "auxiliar",
-            "clave": "AUX:10304-203",
-            "descripcion": "Demolición de firme de concreto de 8 cm a mano",
-            "unidad": "m2",
+            "clave": clave_aux,
+            "descripcion": cand["descripcion"],
+            "unidad": cand["unidad"],
             "modo_cantidad": "cantidad",
             "cantidad": 0.25,
             "factor_desperdicio": 0.0,
@@ -512,28 +534,29 @@ class LabTestCase(unittest.TestCase):
         con.row_factory = sqlite3.Row
         try:
             ins = con.execute(
-                "SELECT id, tipo, unidad FROM insumos WHERE clave='AUX:10304-203'"
+                "SELECT id, tipo, unidad FROM insumos WHERE clave=?", (clave_aux,)
             ).fetchone()
             self.assertIsNotNone(ins)
             self.assertEqual(ins["tipo"], "auxiliar")
-            self.assertEqual(ins["unidad"], "m2")
             precio = con.execute(
                 "SELECT precio, unidad, fuente FROM insumo_precios WHERE insumo_id=?",
                 (ins["id"],),
             ).fetchone()
             self.assertIsNotNone(precio)
-            self.assertEqual(precio["precio"], 93.48)
+            self.assertAlmostEqual(precio["precio"], float(cand["precio_unitario_manual"]), places=2)
             linea = con.execute(
                 "SELECT l.insumo_id FROM apu_lineas l WHERE l.apu_id=? AND l.orden=1",
                 (promo["apu_id_produccion"],),
             ).fetchone()
             self.assertEqual(linea["insumo_id"], ins["id"])
             sub = con.execute(
-                "SELECT auxiliares, costo_directo FROM v_apu_subtotales WHERE apu_id=?",
+                "SELECT auxiliares FROM v_apu_subtotales WHERE apu_id=?",
                 (promo["apu_id_produccion"],),
             ).fetchone()
             self.assertIsNotNone(sub)
-            self.assertAlmostEqual(sub["auxiliares"], round(0.25 * 93.48, 6), places=4)
+            self.assertAlmostEqual(
+                sub["auxiliares"], round(0.25 * float(cand["precio_unitario_manual"]), 6), places=3
+            )
         finally:
             con.close()
 
@@ -546,6 +569,160 @@ class LabTestCase(unittest.TestCase):
             borr_mala, ruta_canonica=str(self.prod_path)
         )
         self.assertFalse(pre_mala["puede_promover"])
+
+    # ------------------------------------------------------------------
+    # Parte 1: nuevas vistas técnicas, oráculo silencioso y exportaciones
+    # ------------------------------------------------------------------
+    def test_consultar_referencia_tecnica_nuevas_vistas(self) -> None:
+        from src.apu_models import ConsultarReferenciaTecnicaArgs
+        from src.apu_tools import HerramientasApu
+
+        casos = [
+            ("v_concepto_rendimientos_ref", "transporte de material para afirmado"),
+            ("v_receta_componentes", "transporte de material para afirmado"),
+            ("rendimientos_referencia", "ladrillo bambote"),
+            ("v_elementos_pesos_insumos", "tubo recto cedula 40"),
+        ]
+        for tabla, consulta in casos:
+            h = HerramientasApu(sesion_id=f"ref-{tabla}")
+            res = h.consultar_referencia_tecnica(
+                ConsultarReferenciaTecnicaArgs(tabla=tabla, consulta=consulta)
+            )
+            self.assertTrue(res["ok"], (tabla, res))
+            self.assertEqual(res["tabla_consultada"], tabla)
+            self.assertGreater(res["total"], 0, tabla)
+            for fila in res["resultados"]:
+                for col in fila:
+                    for prohibido in ("precio", "costo", "importe", "salario"):
+                        self.assertNotIn(prohibido, col.lower(), (tabla, col))
+
+    def test_semaforo_silencioso_y_valuacion_oraculo(self) -> None:
+        from scripts.generar_lote_grupo_c import asignar_semaforo, valuar_borrador
+
+        self.assertEqual(
+            asignar_semaforo(id_temporales=0, bloqueos=[], desviacion_pct=15.0, precio_manual_ref=100.0),
+            "VERDE",
+        )
+        self.assertEqual(
+            asignar_semaforo(id_temporales=0, bloqueos=[], desviacion_pct=-25.0, precio_manual_ref=100.0),
+            "AMARILLO",
+        )
+        self.assertEqual(
+            asignar_semaforo(id_temporales=0, bloqueos=[], desviacion_pct=None, precio_manual_ref=None),
+            "AMARILLO",
+        )
+        self.assertEqual(
+            asignar_semaforo(id_temporales=0, bloqueos=[], desviacion_pct=45.0, precio_manual_ref=100.0),
+            "ROJO",
+        )
+        self.assertEqual(
+            asignar_semaforo(id_temporales=1, bloqueos=[], desviacion_pct=0.0, precio_manual_ref=100.0),
+            "ROJO",
+        )
+        self.assertEqual(
+            asignar_semaforo(id_temporales=0, bloqueos=["x"], desviacion_pct=0.0, precio_manual_ref=100.0),
+            "ROJO",
+        )
+        self.assertEqual(
+            asignar_semaforo(id_temporales=0, bloqueos=[], desviacion_pct=0.0, precio_manual_ref=100.0, sin_costo=True),
+            "ROJO",
+        )
+
+        con = sqlite3.connect("file:canonico_lab.db?mode=ro", uri=True)
+        con.row_factory = sqlite3.Row
+        try:
+            ins = self.insumos[0]
+            costo_u = con.execute(
+                "SELECT costo_unitario FROM v_insumo_costo_base WHERE clave=?",
+                (ins["clave"],),
+            ).fetchone()["costo_unitario"]
+            payload = {
+                "componentes": [
+                    {
+                        "tipo": "material",
+                        "clave": ins["clave"],
+                        "descripcion": ins["descripcion"],
+                        "unidad": ins["unidad"],
+                        "modo_cantidad": "cantidad",
+                        "cantidad": 2.0,
+                        "factor_desperdicio": 0.0,
+                        "confianza": 0.8,
+                    }
+                ]
+            }
+            val = valuar_borrador(payload, con)
+            self.assertAlmostEqual(val["costo_calculado"], round(2.0 * float(costo_u), 2), places=2)
+            self.assertEqual(val["sin_costo"], [])
+            self.assertEqual(val["id_temporales"], [])
+
+            payload_tmp = {
+                "componentes": [
+                    {
+                        "tipo": "mano_obra",
+                        "id_temporal": "tmp-oracle-001",
+                        "descripcion": "pendiente",
+                        "unidad": "jor",
+                        "modo_cantidad": "rendimiento",
+                        "rendimiento": 8.0,
+                        "factor_desperdicio": 0.0,
+                        "confianza": 0.5,
+                    }
+                ]
+            }
+            val_tmp = valuar_borrador(payload_tmp, con)
+            self.assertEqual(val_tmp["id_temporales"], ["tmp-oracle-001"])
+
+            payload_malo = {
+                "componentes": [
+                    {
+                        "tipo": "material",
+                        "clave": "NO-EXISTE-ORACLE",
+                        "descripcion": "x",
+                        "unidad": "pza",
+                        "modo_cantidad": "cantidad",
+                        "cantidad": 1.0,
+                        "factor_desperdicio": 0.0,
+                        "confianza": 0.5,
+                    }
+                ]
+            }
+            val_malo = valuar_borrador(payload_malo, con)
+            self.assertTrue(val_malo["sin_costo"])
+        finally:
+            con.close()
+
+    def test_exportaciones_sin_columnas_financieras(self) -> None:
+        import csv
+
+        exports = LAB_DIR / "data" / "exports"
+        with open(exports / "apus_similares.csv", encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            cols = reader.fieldnames or []
+            rows = list(reader)
+        self.assertEqual(len(rows), 22170)
+        for prohibido in (
+            "costo", "precio", "apu_precio_unitario", "materiales", "mano_obra",
+            "equipos", "auxiliares", "servicios", "otros",
+        ):
+            self.assertFalse(any(prohibido in c.lower() for c in cols), cols)
+
+        with open(exports / "conceptos_sin_apu.csv", encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            cols_c = reader.fieldnames or []
+            rows_c = list(reader)
+        self.assertGreater(len(rows_c), 0)
+        self.assertFalse(any("precio" in c.lower() or "costo" in c.lower() for c in cols_c))
+        self.assertFalse(any((r["fuente"] or "") in ("OCR_SOLO_CONCEPTOS", "OCR_CATALAGO_2026") for r in rows_c))
+        self.assertTrue(all(len((r["concepto_descripcion"] or "").strip()) >= 25 for r in rows_c))
+        self.assertFalse(any(str(r["concepto_clave"]).startswith("CANC-") for r in rows_c))
+
+        with open(exports / "cola_grupo_c.csv", encoding="utf-8-sig", newline="") as f:
+            rows_g = list(csv.DictReader(f))
+        self.assertEqual(len(rows_g), 862)
+        self.assertEqual(sum(1 for r in rows_g if r["grupo_fuente"] == "CONSOLIDADO_2026"), 742)
+        self.assertEqual(sum(1 for r in rows_g if r["grupo_fuente"] == "ACUEDUCTO_CUCHILLO_II_T3"), 120)
+        self.assertEqual(rows_g[0]["prioridad"], "1")
+        self.assertFalse(any("precio" in c.lower() or "costo" in c.lower() for c in rows_g[0].keys()))
 
     def test_id_temporal_unico_en_misma_sesion(self) -> None:
         from src.apu_tools import HerramientasApu

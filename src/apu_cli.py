@@ -759,9 +759,15 @@ def main() -> None:
                     continue
                 tabla_nombre = partes[0]
                 consulta = partes[1]
-                if tabla_nombre not in ("rendimiento_referencia", "consumo_perfil_acero"):
+                tablas_ref = (
+                    "v_concepto_rendimientos_ref",
+                    "v_receta_componentes",
+                    "rendimientos_referencia",
+                    "v_elementos_pesos_insumos",
+                )
+                if tabla_nombre not in tablas_ref:
                     console.print(f"[red]Tabla no reconocida: {tabla_nombre}[/red]")
-                    console.print("Tablas: rendimiento_referencia, consumo_perfil_acero")
+                    console.print("Tablas: " + ", ".join(tablas_ref))
                     continue
                 sesion.limpiar_stream()
                 sesion.agregar_stream(f"> /ref {tabla_nombre} '{consulta}'")

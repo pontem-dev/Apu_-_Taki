@@ -111,13 +111,18 @@ TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "consultar_referencia_tecnica",
-            "description": "Consulta rendimientos tabulados, recetas, pesos de perfiles o consumos de oxicorte/soldadura.",
+            "description": "Consulta referencias técnicas: rendimientos por receta/concepto, componentes de receta y pesos de perfiles ligados a insumos. Solo rendimientos, consumos, cuadrillas y pesos; NUNCA precios.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "tabla": {
                         "type": "string",
-                        "enum": ["rendimiento_referencia", "consumo_perfil_acero"],
+                        "enum": [
+                            "v_concepto_rendimientos_ref",
+                            "v_receta_componentes",
+                            "rendimientos_referencia",
+                            "v_elementos_pesos_insumos",
+                        ],
                     },
                     "consulta": {
                         "type": "string",

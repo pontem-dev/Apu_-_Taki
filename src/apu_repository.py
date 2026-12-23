@@ -54,9 +54,10 @@ def conectar_canonico_ro(ruta: Optional[str] = None) -> sqlite3.Connection:
 def conectar_laboratorio() -> sqlite3.Connection:
     """Conecta a laboratorio_apu.db (lectura/escritura). Crea tablas si faltan."""
     global _tablas_aseguradas
-    con = sqlite3.connect(str(LABORATORIO_DB))
+    con = sqlite3.connect(str(LABORATORIO_DB), timeout=30)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA busy_timeout = 30000")
     if not _tablas_aseguradas:
         _asegurar_tablas(con)
         _tablas_aseguradas = True
@@ -613,15 +614,17 @@ def buscar_equipos(limite: int = 50) -> list[dict]:
 
 
 def filtrar_por_texto(items: list[dict], texto: str, columnas: list[str]) -> list[dict]:
-    """Filtra una lista de diccionarios en Python usando LIKE flexible."""
+    """Filtra una lista de diccionarios en Python (sin acentos, orden libre)."""
     if not items:
         return items
-    tokens = _construir_like_flexible(texto) if texto and len(texto) >= 2 else []
+    tokens = _tokens_busqueda(texto) if texto and len(texto) >= 2 else []
     if not tokens:
         return items
     resultado = []
     for item in items:
-        texto_combinado = " ".join(str(item.get(c, "")) for c in columnas).lower()
+        texto_combinado = _normalizar_busqueda(
+            " ".join(str(item.get(c, "")) for c in columnas)
+        )
         if all(tok in texto_combinado for tok in tokens):
             resultado.append(item)
     return resultado
