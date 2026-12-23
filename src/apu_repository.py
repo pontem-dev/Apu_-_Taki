@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -151,6 +152,167 @@ def buscar_conceptos_sin_apu(limite: int = 50, filtro: str = "") -> list[dict]:
         return [dict(r) for r in cur.fetchall()]
     finally:
         con.close()
+
+
+def _normalizar_sin_acentos(texto: Any) -> str:
+    normalizado = unicodedata.normalize("NFKD", str(texto or ""))
+    return normalizado.encode("ascii", "ignore").decode("ascii").lower()
+
+
+def es_clave_apu_auxiliar(clave: Any) -> bool:
+    """True si la clave referencia a un APU usado como auxiliar (APU:<codigo>)."""
+    return isinstance(clave, str) and clave.strip().upper().startswith("APU:")
+
+
+def buscar_apus_auxiliares(texto: str, limite: int = 10) -> list[dict]:
+    """Busca APUs vigentes que puedan usarse como componente auxiliar.
+
+    Cualquier APU existente puede ser un auxiliar: la mano de obra e insumos
+    del subproceso viven dentro de ese APU. Devuelve la referencia con formato
+    `APU:<codigo>` (sin precios)."""
+    stop = {
+        "de", "del", "la", "las", "los", "el", "en", "y", "a", "o", "con", "por",
+        "para", "sin", "cm", "mm", "m2", "m3", "ml", "pza", "kg", "lt", "mts",
+        "mt", "incluye", "incluido", "hecho", "obra", "tipo",
+    }
+    tokens = [
+        t for t in re.findall(r"[a-z0-9]+", _normalizar_sin_acentos(texto))
+        if len(t) > 2 and t not in stop
+    ]
+    con = conectar_canonico_ro()
+    try:
+        filas = con.execute(
+            """
+            SELECT a.id, a.codigo, a.nombre, a.insumo_id,
+                   c.clave AS concepto_clave, c.descripcion AS concepto_descripcion,
+                   c.unidad AS concepto_unidad, i.clave AS aux_insumo_clave
+            FROM apus a
+            JOIN conceptos c ON c.id = a.concepto_id
+            LEFT JOIN insumos i ON i.id = a.insumo_id
+            WHERE a.es_vigente = 1 AND a.concepto_id IS NOT NULL
+            """
+        ).fetchall()
+        encontrados: list[tuple[int, dict]] = []
+        for r in filas:
+            ref = r["codigo"] or r["concepto_clave"]
+            if not ref:
+                continue
+            texto_fila = _normalizar_sin_acentos(
+                " ".join(
+                    [
+                        str(r["nombre"] or ""),
+                        str(r["codigo"] or ""),
+                        str(r["concepto_clave"] or ""),
+                        str(r["concepto_descripcion"] or ""),
+                    ]
+                )
+            )
+            if tokens and not all(t in texto_fila for t in tokens):
+                continue
+            if tokens:
+                score = sum(texto_fila.count(t) for t in tokens)
+            else:
+                score = 1
+            clave = f"APU:{ref}"
+            encontrados.append(
+                (
+                    score,
+                    {
+                        "clave": clave,
+                        "descripcion": r["concepto_descripcion"] or r["nombre"] or ref,
+                        "nombre_apu": r["nombre"] or ref,
+                        "tipo": "auxiliar",
+                        "unidad": r["concepto_unidad"] or "",
+                        "familia": "apu_existente",
+                        "subfamilia": None,
+                        "fuente": "apu_existente",
+                        "codigo_apu": r["codigo"],
+                        "concepto_clave": r["concepto_clave"],
+                        "aux_insumo_clave": r["aux_insumo_clave"],
+                    },
+                )
+            )
+        encontrados.sort(key=lambda par: (-par[0], str(par[1]["codigo_apu"] or "")))
+        return [item for _, item in encontrados[:limite]]
+    finally:
+        con.close()
+
+
+def resolver_referencia_apu(con_canonico: sqlite3.Connection, clave: Any) -> Optional[dict]:
+    """Resuelve `APU:<codigo>` (o `APU:<clave_concepto>`) a un APU vigente."""
+    if not es_clave_apu_auxiliar(clave):
+        return None
+    ref = str(clave).split(":", 1)[1].strip()
+    if not ref:
+        return None
+    row = con_canonico.execute(
+        """
+        SELECT a.id, a.codigo, a.nombre, a.insumo_id, a.concepto_id,
+               c.clave AS concepto_clave, c.descripcion AS concepto_descripcion,
+               c.unidad AS concepto_unidad, i.clave AS aux_insumo_clave,
+               i.tipo AS aux_insumo_tipo
+        FROM apus a
+        LEFT JOIN conceptos c ON c.id = a.concepto_id
+        LEFT JOIN insumos i ON i.id = a.insumo_id
+        WHERE a.es_vigente = 1 AND (a.codigo = ? OR c.clave = ?)
+        ORDER BY CASE WHEN a.codigo = ? THEN 0 ELSE 1 END, a.id
+        LIMIT 1
+        """,
+        (ref, ref, ref),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def resolver_o_crear_insumo_auxiliar(con_prod: sqlite3.Connection, clave: Any) -> Optional[int]:
+    """Devuelve el insumo_id auxiliar para una referencia `APU:<codigo>`.
+
+    Si el APU ya tiene un insumo auxiliar vinculado, lo reutiliza. Si no,
+    crea el insumo `tipo='auxiliar'` con clave `APU:<codigo>` y vincula el APU
+    (`apus.insumo_id`), de modo que las vistas de costo expandan su estructura.
+    Debe llamarse dentro de la transacción de promoción."""
+    if not es_clave_apu_auxiliar(clave):
+        return None
+    apu = resolver_referencia_apu(con_prod, clave)
+    if not apu:
+        raise ValueError(f"APU auxiliar no encontrado o no vigente: {clave}")
+    if apu.get("insumo_id"):
+        row_ins = con_prod.execute(
+            "SELECT id, tipo FROM insumos WHERE id = ?", (apu["insumo_id"],)
+        ).fetchone()
+        if row_ins and row_ins["tipo"] == "auxiliar":
+            return int(row_ins["id"])
+    clave_insumo = str(clave).strip()
+    row_ins = con_prod.execute(
+        "SELECT id, tipo FROM insumos WHERE clave = ?", (clave_insumo,)
+    ).fetchone()
+    if row_ins:
+        if row_ins["tipo"] != "auxiliar":
+            raise ValueError(
+                f"La clave '{clave_insumo}' existe en insumos con tipo '{row_ins['tipo']}', no 'auxiliar'"
+            )
+        aux_id = int(row_ins["id"])
+    else:
+        descripcion = apu.get("nombre") or apu.get("concepto_descripcion") or str(clave)
+        unidad = apu.get("concepto_unidad") or "pza"
+        cur = con_prod.execute(
+            """
+            INSERT INTO insumos
+            (clave, descripcion, tipo, unidad, es_canonico, factor_unidad_base,
+             moneda, activo, notas, creado_en)
+            VALUES (?, ?, 'auxiliar', ?, 0, 1, 'MXN', 1, ?, datetime('now'))
+            """,
+            (
+                clave_insumo,
+                descripcion,
+                unidad,
+                f"Insumo auxiliar vinculado al APU {apu.get('codigo') or apu.get('concepto_clave')}",
+            ),
+        )
+        aux_id = int(cur.lastrowid)
+    con_prod.execute(
+        "UPDATE apus SET insumo_id = ? WHERE id = ?", (aux_id, apu["id"])
+    )
+    return aux_id
 
 
 def generar_clave_concepto_provisional() -> str:
@@ -461,6 +623,8 @@ def validar_clave_existe(clave: str, tabla: str = "insumos") -> bool:
     con = conectar_canonico_ro()
     try:
         if tabla == "insumos":
+            if es_clave_apu_auxiliar(clave):
+                return resolver_referencia_apu(con, clave) is not None
             cur = con.execute("SELECT 1 FROM insumos WHERE clave = ? AND activo = 1 LIMIT 1", (clave,))
         elif tabla == "cuadrillas":
             cur = con.execute("SELECT 1 FROM cuadrillas WHERE clave = ? AND activo = 1 LIMIT 1", (clave,))
@@ -888,6 +1052,8 @@ def resolver_insumo_pendiente(
                     if coincide:
                         comp["id_temporal"] = None
                         comp["clave"] = clave_oficial
+                        if es_clave_apu_auxiliar(clave_oficial):
+                            comp["tipo"] = "auxiliar"
                         cambios += 1
                 if cambios:
                     con.execute(
@@ -949,6 +1115,11 @@ def resolver_insumo_id(
     """Dada una clave, devuelve el insumo_id en canonico_lab.db (insumos, cuadrillas o equipos)."""
     if not clave:
         return None
+    if es_clave_apu_auxiliar(clave):
+        apu = resolver_referencia_apu(con_canonico, clave)
+        if apu and apu.get("insumo_id"):
+            return int(apu["insumo_id"])
+        return None
     cur = con_canonico.execute(
         "SELECT id FROM insumos WHERE clave = ? AND activo = 1 LIMIT 1",
         (clave,),
@@ -994,6 +1165,16 @@ def validar_claves_borrador(
             errores.append(
                 f"Componente {i+1} ('{comp.get('descripcion','')}'): id_temporal '{id_temporal}' sin clave oficial asignada (use /resolver)"
             )
+            continue
+        if clave and es_clave_apu_auxiliar(clave):
+            if comp.get("tipo") != "auxiliar":
+                errores.append(
+                    f"Componente {i+1} ('{comp.get('descripcion','')}'): la clave '{clave}' referencia un APU auxiliar y requiere tipo='auxiliar'"
+                )
+            elif not resolver_referencia_apu(con_canonico, clave):
+                errores.append(
+                    f"Componente {i+1} ('{comp.get('descripcion','')}'): APU auxiliar '{clave}' no existe o no está vigente"
+                )
             continue
         if clave and not resolver_insumo_id(con_canonico, clave, comp.get("tipo")):
             errores.append(

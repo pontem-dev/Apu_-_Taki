@@ -352,6 +352,116 @@ class LabTestCase(unittest.TestCase):
         r = self._promover("BR-PEND")
         self.assertEqual(r["componentes_insertados"], 2)
 
+    # ------------------------------------------------------------------
+    # APUs existentes como auxiliares
+    # ------------------------------------------------------------------
+    def test_buscar_apus_auxiliares_y_tool(self) -> None:
+        from src.apu_models import BuscarInsumoArgs
+        from src.apu_tools import HerramientasApu
+
+        res = repo.buscar_apus_auxiliares("excavacion en cepas", limite=10)
+        self.assertTrue(res, "Debe encontrar APUs de excavación")
+        for item in res:
+            self.assertEqual(item["tipo"], "auxiliar")
+            self.assertTrue(item["clave"].startswith("APU:"))
+            self.assertEqual(item["fuente"], "apu_existente")
+            self.assertTrue(item["unidad"])
+
+        h = HerramientasApu(sesion_id="test-aux")
+        r = h.buscar_insumo(
+            BuscarInsumoArgs(texto="excavacion en cepas", tipo_opcional="auxiliar")
+        )
+        self.assertTrue(r["ok"])
+        claves = [x["clave"] for x in r["resultados"]]
+        self.assertTrue(any(c.startswith("APU:") for c in claves), claves)
+        self.assertTrue(any(c in h.claves_autorizadas for c in claves if c.startswith("APU:")))
+        con_ro = sqlite3.connect(f"file:{self.prod_path.as_posix()}?mode=ro", uri=True)
+        try:
+            self.assertIsNone(
+                repo.resolver_referencia_apu(con_ro, "APU:NO-EXISTE-9999")
+            )
+        finally:
+            con_ro.close()
+
+    def test_promocion_con_apu_como_auxiliar_y_propagacion(self) -> None:
+        # APU 03-2060 = CONCRETO HECHO EN OBRA F'C=200 KG/CM2
+        comp_aux = {
+            "tipo": "auxiliar",
+            "clave": "APU:03-2060",
+            "descripcion": "CONCRETO HECHO EN OBRA F'C=200 KG/CM2",
+            "unidad": "M3",
+            "modo_cantidad": "cantidad",
+            "cantidad": 0.5,
+            "factor_desperdicio": 0.0,
+            "confianza": 0.9,
+        }
+        self._crear_borrador(
+            "BR-AUX",
+            "PRE-9991",
+            [comp_aux, self._comp_material(0)],
+        )
+        borr = repo.obtener_borrador_por_codigo("BR-AUX")
+        pre = HooksApu("test").verificar_pre_promocion(
+            borr, ruta_canonica=str(self.prod_path)
+        )
+        self.assertTrue(pre["puede_promover"], pre)
+        r = self._promover("BR-AUX")
+
+        con = sqlite3.connect(str(self.prod_path))
+        con.row_factory = sqlite3.Row
+        try:
+            apu_aux = con.execute(
+                "SELECT id, insumo_id FROM apus WHERE codigo='03-2060' AND es_vigente=1"
+            ).fetchone()
+            self.assertIsNotNone(apu_aux["insumo_id"])
+            aux_id = apu_aux["insumo_id"]
+            ins = con.execute(
+                "SELECT clave, tipo, unidad FROM insumos WHERE id=?", (aux_id,)
+            ).fetchone()
+            self.assertEqual(ins["clave"], "APU:03-2060")
+            self.assertEqual(ins["tipo"], "auxiliar")
+            self.assertEqual(ins["unidad"], "M3")
+
+            linea = con.execute(
+                "SELECT l.insumo_id, i.clave, i.tipo FROM apu_lineas l "
+                "JOIN insumos i ON i.id = l.insumo_id "
+                "WHERE l.apu_id=? AND l.orden=1",
+                (r["apu_id_produccion"],),
+            ).fetchone()
+            self.assertEqual(linea["clave"], "APU:03-2060")
+            self.assertEqual(linea["tipo"], "auxiliar")
+
+            costo = con.execute(
+                "SELECT costo_directo FROM v_apu_resumen WHERE apu_id=?",
+                (r["apu_id_produccion"],),
+            ).fetchone()
+            self.assertIsNotNone(costo)
+            self.assertIsNotNone(costo["costo_directo"])
+        finally:
+            con.close()
+
+        # Nueva versión del APU usado como auxiliar: debe heredar insumo_id
+        self._crear_borrador("BR-AUX-V2", "03-2060", [self._comp_material(1)])
+        r2 = self._promover("BR-AUX-V2")
+        con = sqlite3.connect(str(self.prod_path))
+        con.row_factory = sqlite3.Row
+        try:
+            cid = con.execute(
+                "SELECT id FROM conceptos WHERE clave='03-2060'"
+            ).fetchone()["id"]
+            aps = [
+                dict(x)
+                for x in con.execute(
+                    "SELECT version, es_vigente, insumo_id FROM apus WHERE concepto_id=? ORDER BY version",
+                    (cid,),
+                )
+            ]
+            self.assertEqual(aps[-1]["version"], r2["version"])
+            self.assertEqual(aps[-1]["insumo_id"], aux_id)
+            self.assertEqual(aps[-1]["es_vigente"], 1)
+        finally:
+            con.close()
+
     def test_id_temporal_unico_en_misma_sesion(self) -> None:
         from src.apu_tools import HerramientasApu
         from src.apu_models import ProponerInsumoNuevoArgs

@@ -40,6 +40,8 @@ from src.apu_repository import (
     conectar_laboratorio,
     obtener_borrador_por_codigo,
     resolver_insumo_id,
+    resolver_o_crear_insumo_auxiliar,
+    es_clave_apu_auxiliar,
     ahora_iso,
 )
 
@@ -167,7 +169,18 @@ def promover(
                 if not concepto_id_produccion:
                     raise ValueError("No se pudo obtener concept_id despues de insertar")
 
-            # 4c. Deprecar APU vigente anterior (si existe)
+            # 4c. Deprecar APU vigente anterior (si existe) y conservar su
+            # vinculo de insumo auxiliar (si este APU se usa como auxiliar).
+            cur_prev = con_lab.execute(
+                """
+                SELECT insumo_id FROM produccion.apus
+                WHERE concepto_id = ? AND es_vigente = 1
+                LIMIT 1
+                """,
+                (concepto_id_produccion,),
+            )
+            prev_aux = cur_prev.fetchone()
+            insumo_auxiliar_previo = int(prev_aux["insumo_id"]) if prev_aux and prev_aux["insumo_id"] else None
             con_lab.execute(
                 """
                 UPDATE produccion.apus
@@ -188,10 +201,10 @@ def promover(
             cur = con_lab.execute(
                 """
                 INSERT INTO produccion.apus
-                (codigo, nombre, concepto_id, version, es_vigente, region, moneda,
+                (codigo, nombre, concepto_id, insumo_id, version, es_vigente, region, moneda,
                  pct_indirecto_campo, pct_indirecto_oficina, pct_financiamiento, pct_utilidad,
                  fecha_vigencia_desde, notas, creado_en)
-                VALUES (?, ?, ?, ?, 1, ?, ?,
+                VALUES (?, ?, ?, ?, ?, 1, ?, ?,
                         ?, ?, ?, ?,
                         date('now'), ?, datetime('now'))
                 """,
@@ -199,6 +212,7 @@ def promover(
                     _clean_param(borrador.get("borrador_codigo")),
                     _clean_param(borrador.get("concepto")),
                     concepto_id_produccion,
+                    insumo_auxiliar_previo,
                     version_nueva,
                     region,
                     moneda,
@@ -214,7 +228,20 @@ def promover(
             # 4e. Insertar lineas del APU
             for idx, comp in enumerate(componentes, start=1):
                 clave = comp.get("clave")
-                insumo_id = resolver_insumo_id(con_lab, clave, comp.get("tipo")) if clave else None
+                if not clave:
+                    insumo_id = None
+                elif es_clave_apu_auxiliar(clave):
+                    if comp.get("tipo") != "auxiliar":
+                        raise ValueError(
+                            f"Componente {idx}: la clave '{clave}' referencia un APU auxiliar y requiere tipo='auxiliar'"
+                        )
+                    insumo_id = resolver_o_crear_insumo_auxiliar(con_lab, clave)
+                else:
+                    insumo_id = resolver_insumo_id(con_lab, clave, comp.get("tipo"))
+                if not insumo_id:
+                    raise ValueError(
+                        f"Componente {idx} ('{comp.get('descripcion','')}'): no se pudo resolver insumo_id para clave '{clave}'"
+                    )
                 es_porcentual = comp.get("es_porcentual", False)
                 modo = comp.get("modo_cantidad", "cantidad")
                 cantidad = comp.get("cantidad")

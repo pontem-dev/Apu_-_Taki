@@ -19,6 +19,7 @@ from src.apu_models import (
 )
 from src.apu_repository import (
     buscar_insumos_catalogo,
+    buscar_apus_auxiliares,
     buscar_cuadrillas,
     buscar_equipos,
     filtrar_por_texto,
@@ -79,6 +80,13 @@ class HerramientasApu:
         self.busquedas_realizadas.add(clave_busqueda)
 
         resultados: list[dict] = []
+
+        # Cualquier APU existente puede usarse como auxiliar: buscar primero
+        # cuando el LLM pide tipo_opcional='auxiliar' (clave APU:<codigo>).
+        if args.tipo_opcional == "auxiliar":
+            for apu_aux in buscar_apus_auxiliares(args.texto, limite=10):
+                resultados.append(apu_aux)
+                self.claves_autorizadas.add(apu_aux["clave"])
 
         # Buscar insumos generales (SIN precios)
         insumos = buscar_insumos_catalogo(

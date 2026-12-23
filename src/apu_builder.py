@@ -56,7 +56,7 @@ TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "buscar_insumo",
-            "description": "Busca insumos, cuadrillas o equipos en el catálogo de costos por palabras clave. Devuelve claves y descripciones, NUNCA precios.",
+            "description": "Busca insumos, cuadrillas, equipos o APUs existentes usables como auxiliares. Con tipo_opcional='auxiliar' devuelve APUs vigentes con clave APU:<codigo> (y auxiliares de catálogo). Devuelve claves y descripciones, NUNCA precios.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -67,7 +67,7 @@ TOOLS_SCHEMA = [
                     "tipo_opcional": {
                         "type": "string",
                         "enum": ["material", "mano_obra", "equipo", "herramienta", "auxiliar"],
-                        "description": "Filtro opcional por tipo de insumo",
+                        "description": "Filtro opcional por tipo. Usa 'auxiliar' para buscar APUs existentes que puedan incluirse como subproceso auxiliar (clave APU:<codigo>)",
                     },
                     "unidad_opcional": {
                         "type": "string",
@@ -549,11 +549,21 @@ class ApuBuilder:
         claves_ok: set[str] = set()
         temporales_ok: set[str] = set()
         try:
-            from src.apu_repository import conectar_canonico_ro, resolver_insumo_id
+            from src.apu_repository import (
+                conectar_canonico_ro,
+                resolver_insumo_id,
+                es_clave_apu_auxiliar,
+                resolver_referencia_apu,
+            )
             con_can = conectar_canonico_ro()
             try:
                 for comp in borrador.componentes:
-                    if comp.clave and resolver_insumo_id(con_can, comp.clave, comp.tipo):
+                    if not comp.clave:
+                        continue
+                    if es_clave_apu_auxiliar(comp.clave):
+                        if comp.tipo == "auxiliar" and resolver_referencia_apu(con_can, comp.clave):
+                            claves_ok.add(comp.clave)
+                    elif resolver_insumo_id(con_can, comp.clave, comp.tipo):
                         claves_ok.add(comp.clave)
             finally:
                 con_can.close()
