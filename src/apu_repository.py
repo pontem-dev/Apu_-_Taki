@@ -164,21 +164,195 @@ def es_clave_apu_auxiliar(clave: Any) -> bool:
     return isinstance(clave, str) and clave.strip().upper().startswith("APU:")
 
 
+def es_clave_auxiliar_catalogo(clave: Any) -> bool:
+    """True si la clave referencia a un auxiliar de catálogo con precio (AUX:<clave>)."""
+    return isinstance(clave, str) and clave.strip().upper().startswith("AUX:")
+
+
+def _normalizar_busqueda(texto: Any) -> str:
+    base = _normalizar_sin_acentos(texto)
+    base = re.sub(r"[.'’`]", "", base)
+    return " ".join(re.findall(r"[a-z0-9]+", base))
+
+
+def _tokens_busqueda(texto: Any) -> list[str]:
+    stop = {
+        "de", "del", "la", "las", "los", "el", "en", "y", "a", "o", "con", "por",
+        "para", "sin", "cm", "mm", "m2", "m3", "ml", "pza", "kg", "lt", "mts",
+        "mt", "incluye", "incluido", "hecho", "obra", "tipo",
+    }
+    return [
+        t for t in _normalizar_busqueda(texto).split()
+        if len(t) > 2 and t not in stop
+    ]
+
+
+def buscar_auxiliares_catalogo(texto: str, limite: int = 10) -> list[dict]:
+    """Busca conceptos sin APU que traen precio de catálogo (p. ej. PU2026).
+
+    Se exponen como auxiliares de catálogo con clave `AUX:<clave>` sin revelar
+    el precio al LLM; el precio solo lo usan las vistas de costo en producción."""
+    tokens = _tokens_busqueda(texto)
+    con = conectar_canonico_ro()
+    try:
+        filas = con.execute(
+            """
+            SELECT c.id, c.clave, c.descripcion, c.unidad,
+                   c.precio_unitario_manual, c.precio_unitario_publicado
+            FROM conceptos c
+            LEFT JOIN apus a ON a.concepto_id = c.id AND a.es_vigente = 1
+            WHERE c.activo = 1
+              AND a.id IS NULL
+              AND (c.precio_unitario_manual IS NOT NULL OR c.precio_unitario_publicado IS NOT NULL)
+              AND NOT EXISTS (
+                  SELECT 1 FROM insumos i WHERE i.clave = c.clave AND i.activo = 1
+              )
+            """
+        ).fetchall()
+        encontrados: list[tuple[int, dict]] = []
+        for r in filas:
+            texto_fila = _normalizar_busqueda(
+                f"{r['clave']} {r['descripcion']} {r['unidad']}"
+            )
+            if tokens and not all(t in texto_fila for t in tokens):
+                continue
+            score = sum(texto_fila.count(t) for t in tokens) if tokens else 1
+            encontrados.append(
+                (
+                    score,
+                    {
+                        "clave": f"AUX:{r['clave']}",
+                        "descripcion": r["descripcion"],
+                        "tipo": "auxiliar",
+                        "unidad": r["unidad"] or "",
+                        "familia": "auxiliar_catalogo",
+                        "subfamilia": None,
+                        "fuente": "catalogo_con_precio",
+                        "concepto_clave": r["clave"],
+                    },
+                )
+            )
+        encontrados.sort(key=lambda par: (-par[0], str(par[1]["concepto_clave"] or "")))
+        return [item for _, item in encontrados[:limite]]
+    finally:
+        con.close()
+
+
+def resolver_referencia_auxiliar_catalogo(
+    con_canonico: sqlite3.Connection, clave: Any
+) -> Optional[dict]:
+    """Resuelve `AUX:<clave_concepto>` a un concepto con precio de catálogo."""
+    if not es_clave_auxiliar_catalogo(clave):
+        return None
+    ref = str(clave).split(":", 1)[1].strip()
+    if not ref:
+        return None
+    row = con_canonico.execute(
+        """
+        SELECT c.id, c.clave, c.descripcion, c.unidad,
+               c.precio_unitario_manual, c.precio_unitario_publicado
+        FROM conceptos c
+        WHERE c.clave = ? AND c.activo = 1
+          AND (c.precio_unitario_manual IS NOT NULL OR c.precio_unitario_publicado IS NOT NULL)
+        LIMIT 1
+        """,
+        (ref,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def resolver_o_crear_insumo_auxiliar_catalogo(
+    con_prod: sqlite3.Connection,
+    clave: Any,
+    region: str = "CHIHUAHUA",
+) -> Optional[int]:
+    """Devuelve/crea un insumo auxiliar con precio para `AUX:<clave>`.
+
+    El precio se copia del concepto en producción a `insumo_precios` (nunca
+    pasa por el LLM). Si el insumo `AUX:<clave>` ya existe, se reutiliza.
+    Debe llamarse dentro de la transacción de promoción."""
+    if not es_clave_auxiliar_catalogo(clave):
+        return None
+    ref = resolver_referencia_auxiliar_catalogo(con_prod, clave)
+    if not ref:
+        raise ValueError(f"Auxiliar de catálogo no encontrado o sin precio: {clave}")
+    clave_insumo = str(clave).strip()
+    row_ins = con_prod.execute(
+        "SELECT id, tipo FROM insumos WHERE clave = ?", (clave_insumo,)
+    ).fetchone()
+    precio = ref.get("precio_unitario_manual")
+    if precio is None:
+        precio = ref.get("precio_unitario_publicado")
+    unidad = ref.get("unidad") or "pza"
+    if row_ins:
+        if row_ins["tipo"] != "auxiliar":
+            raise ValueError(
+                f"La clave '{clave_insumo}' existe en insumos con tipo '{row_ins['tipo']}', no 'auxiliar'"
+            )
+        aux_id = int(row_ins["id"])
+        tiene_precio = con_prod.execute(
+            "SELECT 1 FROM insumo_precios WHERE insumo_id = ? LIMIT 1", (aux_id,)
+        ).fetchone()
+        if not tiene_precio:
+            con_prod.execute(
+                """
+                INSERT INTO insumo_precios
+                (insumo_id, precio, unidad, moneda, region, fuente,
+                 fecha_vigencia_desde, notas, creado_en)
+                VALUES (?, ?, ?, 'MXN', ?, 'catalogo_con_precio',
+                        date('now'), ?, datetime('now'))
+                """,
+                (
+                    aux_id,
+                    float(precio),
+                    unidad,
+                    region,
+                    f"Precio tomado del concepto {ref['clave']} al promover",
+                ),
+            )
+        return aux_id
+
+    cur = con_prod.execute(
+        """
+        INSERT INTO insumos
+        (clave, descripcion, tipo, unidad, es_canonico, factor_unidad_base,
+         moneda, activo, familia, notas, creado_en)
+        VALUES (?, ?, 'auxiliar', ?, 0, 1, 'MXN', 1, 'auxiliar', ?, datetime('now'))
+        """,
+        (
+            clave_insumo,
+            ref.get("descripcion") or ref.get("clave"),
+            unidad,
+            f"Auxiliar de catálogo vinculado al concepto {ref['clave']}",
+        ),
+    )
+    aux_id = int(cur.lastrowid)
+    con_prod.execute(
+        """
+        INSERT INTO insumo_precios
+        (insumo_id, precio, unidad, moneda, region, fuente,
+         fecha_vigencia_desde, notas, creado_en)
+        VALUES (?, ?, ?, 'MXN', ?, 'catalogo_con_precio',
+                date('now'), ?, datetime('now'))
+        """,
+        (
+            aux_id,
+            float(precio),
+            unidad,
+            region,
+            f"Precio tomado del concepto {ref['clave']} al promover",
+        ),
+    )
+    return aux_id
+
+
 def buscar_apus_auxiliares(texto: str, limite: int = 10) -> list[dict]:
     """Busca APUs vigentes que puedan usarse como componente auxiliar.
 
     Cualquier APU existente puede ser un auxiliar: la mano de obra e insumos
     del subproceso viven dentro de ese APU. Devuelve la referencia con formato
     `APU:<codigo>` (sin precios)."""
-    stop = {
-        "de", "del", "la", "las", "los", "el", "en", "y", "a", "o", "con", "por",
-        "para", "sin", "cm", "mm", "m2", "m3", "ml", "pza", "kg", "lt", "mts",
-        "mt", "incluye", "incluido", "hecho", "obra", "tipo",
-    }
-    tokens = [
-        t for t in re.findall(r"[a-z0-9]+", _normalizar_sin_acentos(texto))
-        if len(t) > 2 and t not in stop
-    ]
+    tokens = _tokens_busqueda(texto)
     con = conectar_canonico_ro()
     try:
         filas = con.execute(
@@ -197,7 +371,7 @@ def buscar_apus_auxiliares(texto: str, limite: int = 10) -> list[dict]:
             ref = r["codigo"] or r["concepto_clave"]
             if not ref:
                 continue
-            texto_fila = _normalizar_sin_acentos(
+            texto_fila = _normalizar_busqueda(
                 " ".join(
                     [
                         str(r["nombre"] or ""),
@@ -625,6 +799,8 @@ def validar_clave_existe(clave: str, tabla: str = "insumos") -> bool:
         if tabla == "insumos":
             if es_clave_apu_auxiliar(clave):
                 return resolver_referencia_apu(con, clave) is not None
+            if es_clave_auxiliar_catalogo(clave):
+                return resolver_referencia_auxiliar_catalogo(con, clave) is not None
             cur = con.execute("SELECT 1 FROM insumos WHERE clave = ? AND activo = 1 LIMIT 1", (clave,))
         elif tabla == "cuadrillas":
             cur = con.execute("SELECT 1 FROM cuadrillas WHERE clave = ? AND activo = 1 LIMIT 1", (clave,))
@@ -1052,7 +1228,7 @@ def resolver_insumo_pendiente(
                     if coincide:
                         comp["id_temporal"] = None
                         comp["clave"] = clave_oficial
-                        if es_clave_apu_auxiliar(clave_oficial):
+                        if es_clave_apu_auxiliar(clave_oficial) or es_clave_auxiliar_catalogo(clave_oficial):
                             comp["tipo"] = "auxiliar"
                         cambios += 1
                 if cambios:
@@ -1120,6 +1296,12 @@ def resolver_insumo_id(
         if apu and apu.get("insumo_id"):
             return int(apu["insumo_id"])
         return None
+    if es_clave_auxiliar_catalogo(clave):
+        row = con_canonico.execute(
+            "SELECT id FROM insumos WHERE clave = ? AND activo = 1 LIMIT 1",
+            (str(clave).strip(),),
+        ).fetchone()
+        return int(row["id"]) if row else None
     cur = con_canonico.execute(
         "SELECT id FROM insumos WHERE clave = ? AND activo = 1 LIMIT 1",
         (clave,),
@@ -1174,6 +1356,16 @@ def validar_claves_borrador(
             elif not resolver_referencia_apu(con_canonico, clave):
                 errores.append(
                     f"Componente {i+1} ('{comp.get('descripcion','')}'): APU auxiliar '{clave}' no existe o no está vigente"
+                )
+            continue
+        if clave and es_clave_auxiliar_catalogo(clave):
+            if comp.get("tipo") != "auxiliar":
+                errores.append(
+                    f"Componente {i+1} ('{comp.get('descripcion','')}'): la clave '{clave}' referencia un auxiliar de catálogo y requiere tipo='auxiliar'"
+                )
+            elif not resolver_referencia_auxiliar_catalogo(con_canonico, clave):
+                errores.append(
+                    f"Componente {i+1} ('{comp.get('descripcion','')}'): auxiliar de catálogo '{clave}' no existe o no tiene precio"
                 )
             continue
         if clave and not resolver_insumo_id(con_canonico, clave, comp.get("tipo")):

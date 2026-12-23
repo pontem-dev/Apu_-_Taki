@@ -20,6 +20,7 @@ from src.apu_models import (
 from src.apu_repository import (
     buscar_insumos_catalogo,
     buscar_apus_auxiliares,
+    buscar_auxiliares_catalogo,
     buscar_cuadrillas,
     buscar_equipos,
     filtrar_por_texto,
@@ -87,6 +88,9 @@ class HerramientasApu:
             for apu_aux in buscar_apus_auxiliares(args.texto, limite=10):
                 resultados.append(apu_aux)
                 self.claves_autorizadas.add(apu_aux["clave"])
+            for cat_aux in buscar_auxiliares_catalogo(args.texto, limite=10):
+                resultados.append(cat_aux)
+                self.claves_autorizadas.add(cat_aux["clave"])
 
         # Buscar insumos generales (SIN precios)
         insumos = buscar_insumos_catalogo(

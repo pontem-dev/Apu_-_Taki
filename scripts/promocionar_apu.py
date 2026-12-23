@@ -42,6 +42,8 @@ from src.apu_repository import (
     resolver_insumo_id,
     resolver_o_crear_insumo_auxiliar,
     es_clave_apu_auxiliar,
+    resolver_o_crear_insumo_auxiliar_catalogo,
+    es_clave_auxiliar_catalogo,
     ahora_iso,
 )
 
@@ -236,6 +238,14 @@ def promover(
                             f"Componente {idx}: la clave '{clave}' referencia un APU auxiliar y requiere tipo='auxiliar'"
                         )
                     insumo_id = resolver_o_crear_insumo_auxiliar(con_lab, clave)
+                elif es_clave_auxiliar_catalogo(clave):
+                    if comp.get("tipo") != "auxiliar":
+                        raise ValueError(
+                            f"Componente {idx}: la clave '{clave}' referencia un auxiliar de catálogo y requiere tipo='auxiliar'"
+                        )
+                    insumo_id = resolver_o_crear_insumo_auxiliar_catalogo(
+                        con_lab, clave, region=region
+                    )
                 else:
                     insumo_id = resolver_insumo_id(con_lab, clave, comp.get("tipo"))
                 if not insumo_id:

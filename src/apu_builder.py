@@ -56,7 +56,7 @@ TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "buscar_insumo",
-            "description": "Busca insumos, cuadrillas, equipos o APUs existentes usables como auxiliares. Con tipo_opcional='auxiliar' devuelve APUs vigentes con clave APU:<codigo> (y auxiliares de catálogo). Devuelve claves y descripciones, NUNCA precios.",
+            "description": "Busca insumos, cuadrillas, equipos o auxiliares existentes. Con tipo_opcional='auxiliar' devuelve APUs vigentes con clave APU:<codigo> (recetas anidadas) y auxiliares de catálogo con precio como AUX:<clave> (p. ej. PU2026: demolición, excavación, concreto). Devuelve claves y descripciones, NUNCA precios.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -554,6 +554,8 @@ class ApuBuilder:
                 resolver_insumo_id,
                 es_clave_apu_auxiliar,
                 resolver_referencia_apu,
+                es_clave_auxiliar_catalogo,
+                resolver_referencia_auxiliar_catalogo,
             )
             con_can = conectar_canonico_ro()
             try:
@@ -562,6 +564,9 @@ class ApuBuilder:
                         continue
                     if es_clave_apu_auxiliar(comp.clave):
                         if comp.tipo == "auxiliar" and resolver_referencia_apu(con_can, comp.clave):
+                            claves_ok.add(comp.clave)
+                    elif es_clave_auxiliar_catalogo(comp.clave):
+                        if comp.tipo == "auxiliar" and resolver_referencia_auxiliar_catalogo(con_can, comp.clave):
                             claves_ok.add(comp.clave)
                     elif resolver_insumo_id(con_can, comp.clave, comp.tipo):
                         claves_ok.add(comp.clave)

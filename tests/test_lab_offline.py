@@ -462,6 +462,91 @@ class LabTestCase(unittest.TestCase):
         finally:
             con.close()
 
+    def test_auxiliares_catalogo_pu2026_busqueda_y_promocion(self) -> None:
+        from src.apu_models import BuscarInsumoArgs
+        from src.apu_tools import HerramientasApu
+
+        # 10304-203: Demolición de firme de concreto 8 cm (concepto con precio manual PU2026)
+        res = repo.buscar_auxiliares_catalogo("demolicion firme concreto 8", limite=10)
+        claves = [x["clave"] for x in res]
+        self.assertIn("AUX:10304-203", claves)
+        res_con = repo.buscar_auxiliares_catalogo("concreto fc 250 tma 19", limite=10)
+        self.assertIn("AUX:10401-294", [x["clave"] for x in res_con])
+        res_exc = repo.buscar_auxiliares_catalogo("excavacion medios manuales terreno tipo I zona B", limite=10)
+        self.assertIn("AUX:020237", [x["clave"] for x in res_exc])
+        for item in res:
+            self.assertEqual(item["tipo"], "auxiliar")
+            self.assertNotIn("precio", item)
+            self.assertNotIn("costo", item)
+            self.assertNotIn("precio_unitario_manual", item)
+
+        h = HerramientasApu(sesion_id="test-aux-cat")
+        r = h.buscar_insumo(
+            BuscarInsumoArgs(texto="demolicion firme concreto 8", tipo_opcional="auxiliar")
+        )
+        claves_tool = [x["clave"] for x in r["resultados"]]
+        self.assertIn("AUX:10304-203", claves_tool)
+        self.assertIn("AUX:10304-203", h.claves_autorizadas)
+        for item in r["resultados"]:
+            self.assertNotIn("precio_unitario_manual", item)
+
+        comp_aux = {
+            "tipo": "auxiliar",
+            "clave": "AUX:10304-203",
+            "descripcion": "Demolición de firme de concreto de 8 cm a mano",
+            "unidad": "m2",
+            "modo_cantidad": "cantidad",
+            "cantidad": 0.25,
+            "factor_desperdicio": 0.0,
+            "confianza": 0.9,
+        }
+        self._crear_borrador("BR-AUXCAT", "PRE-9992", [comp_aux, self._comp_material(0)])
+        borr = repo.obtener_borrador_por_codigo("BR-AUXCAT")
+        pre = HooksApu("test").verificar_pre_promocion(
+            borr, ruta_canonica=str(self.prod_path)
+        )
+        self.assertTrue(pre["puede_promover"], pre)
+        promo = self._promover("BR-AUXCAT")
+
+        con = sqlite3.connect(str(self.prod_path))
+        con.row_factory = sqlite3.Row
+        try:
+            ins = con.execute(
+                "SELECT id, tipo, unidad FROM insumos WHERE clave='AUX:10304-203'"
+            ).fetchone()
+            self.assertIsNotNone(ins)
+            self.assertEqual(ins["tipo"], "auxiliar")
+            self.assertEqual(ins["unidad"], "m2")
+            precio = con.execute(
+                "SELECT precio, unidad, fuente FROM insumo_precios WHERE insumo_id=?",
+                (ins["id"],),
+            ).fetchone()
+            self.assertIsNotNone(precio)
+            self.assertEqual(precio["precio"], 93.48)
+            linea = con.execute(
+                "SELECT l.insumo_id FROM apu_lineas l WHERE l.apu_id=? AND l.orden=1",
+                (promo["apu_id_produccion"],),
+            ).fetchone()
+            self.assertEqual(linea["insumo_id"], ins["id"])
+            sub = con.execute(
+                "SELECT auxiliares, costo_directo FROM v_apu_subtotales WHERE apu_id=?",
+                (promo["apu_id_produccion"],),
+            ).fetchone()
+            self.assertIsNotNone(sub)
+            self.assertAlmostEqual(sub["auxiliares"], round(0.25 * 93.48, 6), places=4)
+        finally:
+            con.close()
+
+        # Clave AUX inexistente/sin precio se rechaza en validación
+        comp_mala = dict(comp_aux)
+        comp_mala["clave"] = "AUX:NO-EXISTE-9999"
+        self._crear_borrador("BR-AUXCAT-MALA", "PRE-9993", [comp_mala])
+        borr_mala = repo.obtener_borrador_por_codigo("BR-AUXCAT-MALA")
+        pre_mala = HooksApu("test").verificar_pre_promocion(
+            borr_mala, ruta_canonica=str(self.prod_path)
+        )
+        self.assertFalse(pre_mala["puede_promover"])
+
     def test_id_temporal_unico_en_misma_sesion(self) -> None:
         from src.apu_tools import HerramientasApu
         from src.apu_models import ProponerInsumoNuevoArgs
