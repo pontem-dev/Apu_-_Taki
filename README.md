@@ -279,30 +279,32 @@ q.obtener_apu("40-1730")
 
 ---
 
-## 11. La dupla del laboratorio: Tako y Apu
+## 11. El equipo del laboratorio: Apu, Tako y Lain
 
-El laboratorio funciona con dos especialistas, cada uno con su propio system prompt en `docs/`:
+El laboratorio funciona con tres especialistas, cada uno con su propio system prompt en `docs/`:
 
 | Especialista | Rol | Archivo de prompt | Qué produce |
 |---|---|---|---|
-| **Tako** | Takeoffs / cuantificación | `docs/prompt_tako.md` | Volúmenes, áreas, piezas y cantidades por concepto, con criterios de medición y alertas de falta de información. |
 | **Apu** | Análisis de Precios Unitarios | `docs/prompt_apu.md` | Estructura del precio unitario: materiales, mano de obra/cuadrilla, equipo, herramienta, auxiliares, rendimientos y supuestos, listos para revisión y promoción. |
+| **Tako** | Takeoffs / cuantificación | `docs/prompt_tako.md` | Volúmenes, áreas, piezas y cantidades por concepto, con criterios de medición y alertas de falta de información. |
+| **Lain** | Generación de DXF a partir de prompts | `docs/prompt_lain.md` | Dibujos DXF válidos con capas, bloques, textos y cotas; supuestos y alertas de revisión, sin precios ni costos. |
 
 ### Flujo operativo recomendado
 
 1. **Tako** recibe el alcance/planos/listado y devuelve la cuantificación por concepto (`cantidad`, `unidad`, `criterio_medicion`, `requiere_revision`).
 2. **Apu** recibe el concepto, su unidad, las cantidades de Tako y las referencias del catálogo (`canonico_lab.db` + `apus_similares.csv`) y devuelve el borrador de APU en JSON (`componentes`, `supuestos`, `alertas`, `es_estimado`, `requiere_revision`).
-3. El ingeniero revisa en `data/borradores/` y anota feedback en `data/feedback/` (`qué cambió`, `qué no cambia`, `qué falló`).
-4. `scripts/validar_apu.py` aplica las guardias (unidades, comparación vs. vecinos, trazabilidad).
-5. Si pasa, se promueve a la SQL canónica con `sql/promocion_apu.sql`.
+3. **Lain** convierte instrucciones de dibujo en DXF mediante `ezdxf`, sin tocar costos ni la base canónica.
+4. El ingeniero revisa en `data/borradores/` y anota feedback en `data/feedback/` (`qué cambió`, `qué no cambia`, `qué falló`).
+5. `scripts/validar_apu.py` aplica las guardias (unidades, comparación vs. vecinos, trazabilidad).
+6. Si pasa, se promueve a la SQL canónica con `sql/promocion_apu.sql`.
 
-> Ninguno de los dos modifica la base canónica por su cuenta. Solo generan borradores; el humano y el script de validación deciden qué se aprueba y qué se promueve.
+> Ninguno de los especialistas modifica la base canónica por su cuenta. Solo generan borradores; el humano y el script de validación deciden qué se aprueba y qué se promueve.
 
 ---
 
-## 12. Arranque del CLI conversacional (Apu + Tako)
+## 12. Arranque del CLI conversacional (Apu + Tako + Lain)
 
-Todo el manejo del laboratorio se hace desde la terminal con un CLI interactivo estilo OpenCode. No hay interfaz web, ni Streamlit, ni servidor.
+El manejo del laboratorio se hace desde la terminal con un CLI interactivo estilo OpenCode. La única interfaz Streamlit separada es el módulo de cancelería paramétrica (`apps/canceleria_app.py`), que no usa LLM ni mezcla el flujo del agente Apu.
 
 ### 12.1 Configurar la API key (una sola vez)
 
