@@ -1003,6 +1003,30 @@ class CanceleriaTestCase(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_app_laboratorio_tres_asistentes(self) -> None:
+        from streamlit.testing.v1 import AppTest
+
+        app_path = LAB_DIR / "apps" / "laboratorio_app.py"
+        at = AppTest.from_file(str(app_path), default_timeout=30)
+        at.run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(len(at.segmented_control), 1)
+        self.assertEqual(list(at.segmented_control[0].options), ["Apu", "Tako", "Lain"])
+        self.assertIn("Apu", at.header[0].value)
+        self.assertEqual(len(at.tabs), 3)
+
+        at.segmented_control[0].set_value("Tako").run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertIn("Tako", at.header[0].value)
+
+        at.segmented_control[0].set_value("Lain").run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertIn("Lain", at.header[0].value)
+
+        at.segmented_control[0].set_value("Apu").run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertIn("Apu", at.header[0].value)
+
     def test_app_streamlit_carga_102_partidas(self) -> None:
         from streamlit.testing.v1 import AppTest
 

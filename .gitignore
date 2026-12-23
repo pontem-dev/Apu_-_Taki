@@ -19,8 +19,8 @@ env/
 venv/
 .venv/
 
-# Streamlit / caché
-.streamlit/
+# Streamlit / caché (no ignorar config.toml; sí secretos)
+.streamlit/secrets.toml
 
 # Excel / exports temporales
 *.xlsx

@@ -393,6 +393,19 @@ python -m streamlit run apps\canceleria_app.py
 - Pestaña **Auditoría de cotizaciones**: 102 partidas de 9 folios desde `canonico_lab.db → canceleria_items`, filtros, banderas y validación de subtotales PDF ±$0.05 MXN.
 - Pestaña **Simulador de partida y APU**: precio paramétrico WLS por grupo técnico exacto, rango ±10%, desglose APU editable con jornales de referencia de `v_cuadrilla_costo_jornal` y descarga de Excel de 4 hojas (Resumen, Catálogo 102 Partidas, Paramétrico por Grupo, Calculadora APU).
 
+## 15. Front end del laboratorio (Apu + Tako + Lain)
+
+Interfaz Streamlit principal con selector de los tres asistentes:
+
+```powershell
+cd C:\Pontem_dev\PU_LAB
+python -m streamlit run apps\laboratorio_app.py
+```
+
+- **Apu (foco principal)**: generar borradores desde lenguaje natural, revisar matriz de componentes, supuestos/alertas, insumos pendientes (`/resolver`), validación de guardrails, aprobar/rechazar, bitácora/diff, exportar/importar Excel y promoción controlada con confirmación explícita. Incluye pestaña de consulta de catálogo sin precios.
+- **Tako**: cuantificación de takeoffs desde el prompt del especialista.
+- **Lain**: módulo DXF registrado (`docs/prompt_lain.md`); interfaz de generación en preparación.
+
 ---
 
 *Repositorio laboratorio de APU — PONTEM · C:\Pontem_dev\PU_LAB · 2026-12-23*
