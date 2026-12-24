@@ -409,22 +409,150 @@ python -m streamlit run apps\laboratorio_app.py
 
 ## 16. Contrato CLI local para otros repos (`apu_headless`)
 
-Entrada machine-readable local (sin Streamlit, sin servidor/HTTPS) para `presupuestos`, `Presupuestos-excel`, `presupuestos-vbs` u otros front ends:
+**Contrato completo:** [`docs/CONTRATO_CLI_APU.md`](docs/CONTRATO_CLI_APU.md)  
+**Implementación:** `src/apu_headless.py` (CLI) y `src/apu_service.py` (fachada local).  
+**Wrapper Windows:** `apu_headless.bat`.
+
+Es una entrada **100% local** (sin Streamlit, sin servidor propio, sin HTTPS) para que `presupuestos`, `Presupuestos-excel`, `presupuestos-vbs` u otros front ends generen/consulten borradores APU y presenten el resultado en su propia interfaz.
+
+### 16.1 Invocación
+
+Desde `C:\Pontem_dev\PU_LAB`:
 
 ```powershell
-python -m src.apu_headless info
-python -m src.apu_headless generar --concepto "muro de block 15 cm" --unidad m2
-python -m src.apu_headless normalizar --texto "0.5 m3 concreto f'c=250"
-python -m src.apu_headless obtener --borrador BR-a288931c
-python -m src.apu_headless crear-manual --request-file req.json --response-file resp.json
+python -m src.apu_headless <comando> [opciones]
 ```
 
-- stdout = un único JSON UTF-8 (`schema_version`, `comando`, `ok`, `exit_code`, `data`, `errores`, `advertencias`); stderr = progreso/diagnóstico.
-- Wrapper para Windows: `apu_headless.bat`.
-- Contrato completo, códigos de salida, request JSON, flujos e integración: [`docs/CONTRATO_CLI_APU.md`](docs/CONTRATO_CLI_APU.md).
-- `promover` exige `--confirmar` explícito; las respuestas de generación/normalización no exponen precios.
+Desde cualquier otro directorio (el script resuelve rutas absolutas y agrega `PU_LAB` a `sys.path`):
+
+```powershell
+python C:\Pontem_dev\PU_LAB\src\apu_headless.py <comando> [opciones]
+C:\Pontem_dev\PU_LAB\apu_headless.bat <comando> [opciones]
+```
+
+La configuración LLM se lee exclusivamente de `C:\Pontem_dev\PU_LAB\.secrets\.env` (`PONTEM_API_KEY`, `PONTEM_BASE_URL`, `PONTEM_MODEL`). La API key nunca se pasa por argumento ni se imprime.
+
+### 16.2 Respuesta JSON (stdout)
+
+**stdout** contiene un único documento JSON UTF-8; el progreso (`[tool] ...`) y los diagnósticos van a **stderr**.
+
+```json
+{
+  "schema_version": "1.0",
+  "comando": "normalizar",
+  "ok": true,
+  "exit_code": 0,
+  "data": { "texto": "0.5 m3 concreto f'c=250", "total": 5, "candidatos": [] },
+  "errores": [],
+  "advertencias": []
+}
+```
+
+Si falla: `ok=false`, `data=null` y `errores=[{"codigo": "...", "mensaje": "...", "detalle": ...}]`.
+
+### 16.3 Códigos de salida
+
+| Código | Significado |
+|---|---|
+| `0` | OK |
+| `1` | Error interno / exportación / promoción |
+| `2` | Entrada inválida, JSON inválido, falta API key, confirmación requerida |
+| `3` | Validación / guardrail / insumo pendiente / estado no editable |
+| `4` | Error del LLM o conexión con el proveedor |
+| `5` | No encontrado (borrador, archivo) |
+
+Códigos de error principales: `entrada_invalida`, `sin_api_key`, `no_encontrado`, `validacion`, `guardrail`, `llm_error`, `estado_invalido`, `confirmacion_requerida`, `exportacion`, `promocion`, `error_interno`, `io_error`.
+
+### 16.4 Comandos disponibles
+
+| Comando | Entrada | Devuelve en `data` |
+|---|---|---|
+| `info` | — | Estado local: rutas, comandos, LLM configurado, conteos de canónica (sin secretos) |
+| `generar` | `--concepto` (req), `--unidad` (def. `m2`), `--alcance` (`ambiguo`/`suministro_colocacion`/`suministro`), `--clave-concepto`, `--sesion-id` | `borrador_codigo`, `estado`, `clave_concepto`, `confianza_global`, `componentes`, `payload`, `alertas`, `supuestos`, `advertencias` |
+| `normalizar` | `--texto` (req), `--tipo` opcional, `--limite` (def. 8) | `candidatos` sin precios: `clave`, `descripcion`, `tipo`, `unidad`, `fuente`, `coincidencia` |
+| `normalizar-lineas` | `--texto` (multilínea) o `--archivo`, `--limite-por-linea` | `lineas[]` con `linea_original`, `cantidad`, `unidad`, `descripcion`, `candidatos[]` |
+| `crear-manual` | request JSON (`concepto`, `unidad`, `componentes[]`, ...) | `borrador_codigo`, `clave_concepto`, `componentes`, `payload` |
+| `obtener` | `--borrador` (req), `--sin-pendientes` | Metadatos del borrador, `payload` y `pendientes[]` |
+| `listar` | `--estado` opcional, `--limite` (def. 50) | `total`, `borradores[]` (resumen) |
+| `validar` | `--borrador` (req) | `valido`, `bloqueos[]`, `advertencias[]`, `pre_promocion{puede_promover, errores[], advertencias[]}` |
+| `editar-componentes` | request JSON: `borrador_codigo`, `componentes[]`, `actor` | `componentes`, `payload`; valida Pydantic y registra diff |
+| `agregar-componentes` | request JSON: `borrador_codigo`, `componentes[]`, `actor` | `agregados`, `total_componentes`, `payload` |
+| `crear-insumo-faltante` | request JSON: `descripcion`, `unidad`, `tipo`, `borrador_codigo` opcional, `justificacion`, `actor` | `id_temporal`, `estado`, `mensaje` (cola pendiente) |
+| `resolver-pendiente` | `--id-temporal`, `--clave-oficial`, `--estado` (`aprobado`/`fusionado`/`descartado`) | `id_temporal`, `clave_oficial`, `payload_actualizado` |
+| `aprobar` | `--borrador`, `--revisado-por` (def. `USUARIO`), `--aprobado-por` (def. `USUARIO`) | Resultado de aprobación (valida guardrails) |
+| `rechazar` | `--borrador`, `--motivo`, `--actor` | `estado=rechazado` |
+| `exportar-excel` | `--borrador`, `--salida` opcional | `archivo` `.xlsx` |
+| `importar-excel` | `--borrador`, `--archivo`, `--revisado-por` | Resumen de deltas importados |
+| `promover` | `--borrador`, `--aprobado-por`, **`--confirmar`** (obligatorio) | Resultado de promoción a `costos_canonico.db` y advertencias |
+
+### 16.5 Request/response por archivo (VBS / Excel / automatizaciones)
+
+Comandos estructurados (`crear-manual`, `editar-componentes`, `agregar-componentes`, `crear-insumo-faltante`):
+
+```powershell
+apu_headless.bat crear-manual --request-file req.json --response-file resp.json
+```
+
+- `--request-file RUTA` o `--request-file -` (stdin) o `--request-json '{"..."}'`.
+- `--response-file RUTA` escribe además el mismo JSON en archivo UTF-8.
+- Todos los comandos aceptan `--response-file`.
+
+Ejemplo de request para `crear-manual`:
+
+```json
+{
+  "concepto": "poste enterrado y embebido en concreto",
+  "unidad": "pza",
+  "clave_concepto": "PRE-9001",
+  "alcance": "suministro_colocacion",
+  "componentes": [
+    {
+      "tipo": "material",
+      "clave": "APU:10304-203",
+      "descripcion": "Demolición de firme de concreto 8 cm",
+      "unidad": "m2",
+      "modo_cantidad": "cantidad",
+      "cantidad": 0.25,
+      "factor_desperdicio": 0.0,
+      "confianza": 0.85
+    }
+  ]
+}
+```
+
+### 16.6 Flujo recomendado desde otro front end
+
+1. `generar` → mostrar `data.payload.componentes`, `data.advertencias` y `data.alertas`.
+2. Ante dudas o fallas: `normalizar --texto "<descripción>"` y dejar que el usuario elija candidato.
+3. Aplicar cambios con `editar-componentes` o añadir con `agregar-componentes`.
+4. Si no existe insumo: `crear-insumo-faltante` (devuelve `id_temporal`) y asignarlo al componente con `editar-componentes`.
+5. `validar --borrador BR-...`.
+6. `aprobar --borrador BR-... --revisado-por USUARIO --aprobado-por USUARIO`.
+7. `exportar-excel` si se requiere archivo.
+8. Solo con confirmación humana: `promover --borrador BR-... --confirmar`.
+
+Ejemplo de integración Python/PySide6:
+
+```python
+import json, subprocess, sys
+LAB = r"C:\Pontem_dev\PU_LAB"
+proc = subprocess.run(
+    [sys.executable, rf"{LAB}\src\apu_headless.py", "normalizar",
+     "--texto", "demolicion firme concreto 8 cm", "--limite", "5"],
+    capture_output=True, text=True, encoding="utf-8", cwd=LAB,
+)
+resp = json.loads(proc.stdout)
+```
+
+### 16.7 Reglas del contrato
+
+- **Local:** sin HTTP/HTTPS propio ni publicación; solo proceso local + SQLite + API del LLM configurada.
+- **Sin precios para el LLM:** las respuestas de `generar`/`normalizar`/`obtener` no exponen costos unitarios; los precios viven en `costos_canonico.db` y se consultan con las vistas de costeo.
+- **Promoción controlada:** `promover` exige `--confirmar`; no automatizar desde el front sin confirmación humana.
+- **Versionado:** cada respuesta incluye `schema_version` (`1.0` actual).
+- **Detalle completo** (request JSON de todos los comandos, ejemplos, manejo de errores): [`docs/CONTRATO_CLI_APU.md`](docs/CONTRATO_CLI_APU.md).
 
 ---
 
-*Repositorio laboratorio de APU — PONTEM · C:\Pontem_dev\PU_LAB · 2026-12-23*
+*Repositorio laboratorio de APU — PONTEM · C:\Pontem_dev\PU_LAB · 2026-12-24*
 
