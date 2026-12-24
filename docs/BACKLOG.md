@@ -1,7 +1,7 @@
 # BACKLOG — Laboratorio APU (PU_LAB)
 
 > Fecha: 23/12/2026  
-> Último commit: `f96b0cb`  
+> Último commit: `5208bd1`  
 > Ramas: `main`
 
 ---
@@ -86,6 +86,7 @@
 | 4.109 | `src/apu_builder.py`, `docs/prompt_apu.md` | `max_tokens=8192` y regla 19b de concisión para evitar JSON truncado del LLM en conceptos largos del lote Grupo C; piloto `--limite 3` generó 2 borradores (1 bloqueado correctamente por guardrail de clave no autorizada), sin promover a producción | `655e7be` |
 | 4.110 | `apps/laboratorio_app.py`, `.streamlit/config.toml`, `README.md`, `tests/test_lab_offline.py` | Front end Streamlit principal con cambio entre **Apu / Tako / Lain** (Apu como foco): generación, matriz, supuestos/alertas, pendientes con resolución, validación, aprobación/rechazo, bitácora/diff, Excel y promoción controlada; Tako conectado a `modo_tako`; Lain registrado con estatus y prompt visible. AppTest valida conmutación y 20/20 pruebas | `e8bf4c1` |
 | 4.111 | `src/apu_manual.py`, `apps/laboratorio_app.py`, `tests/test_lab_offline.py`, `README.md` | **Captura manual de insumos**: el ingeniero escribe líneas libres (`cantidad unidad descripción`), el sistema normaliza contra insumos/cuadrillas/equipos/APU/AUX sin precios, permite editar coincidencias/cantidades/rendimientos/porcentuales y crear un borrador manual o agregar componentes a un borrador existente con evento y correcciones. 21/21 tests OK | `f96b0cb` |
+| 4.112 | `src/apu_manual.py`, `apps/laboratorio_app.py`, `tests/test_lab_offline.py`, `README.md` | **Flujo Apu intenta → presenta fallas → edición manual → normalización/creación**: pestaña «Editar y normalizar» con fallas detectadas, editor de matriz validado con diff estructurado (`guardar_componentes_editados`), normalizador asistido por componente y alta de insumo faltante en `insumo_pendiente` (`crear_insumo_faltante`) asignado al componente. 21/21 tests OK | `5208bd1` |
 
 ---
 
@@ -318,7 +319,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 90 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos, revisión legible, lógica de desperdicio, APUs como auxiliares, auxiliares de catálogo PU2026, Lain, sincronización Parte 1, cancelería Parte 2, front end y captura manual |
+| ✅ Corregido | 91 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos, revisión legible, lógica de desperdicio, APUs como auxiliares, auxiliares de catálogo PU2026, Lain, sincronización Parte 1, cancelería Parte 2, front end, captura manual y flujo de edición/normalización |
 | 🔴 Crítico | 0 | — |
 | 🟡 Alto | 0 | — |
 | 🟢 Medio | 0 | — |
