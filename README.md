@@ -7,6 +7,40 @@
 
 ---
 
+## 0. Entorno virtual (venv)
+
+Las dependencias del laboratorio están fijadas en `requirements.txt` (Python 3.12):
+
+- `streamlit`, `pandas`, `numpy`
+- `requests`, `pydantic`
+- `openpyxl`, `rich`, `prompt_toolkit`
+- `ezdxf`
+
+Para crear o actualizar el entorno virtual del proyecto (`.venv` local, ignorado por git):
+
+```powershell
+cd C:\Pontem_dev\PU_LAB
+.\crear_venv.bat
+```
+
+Equivalente manual:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Los lanzadores `iniciar_laboratorio.bat`, `apu_headless.bat` y `lain_headless.bat` usan automáticamente `.venv\Scripts\python.exe` si existe (si no, caen a `python` del sistema). Para ejecutar comandos manualmente con el venv:
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run apps\laboratorio_app.py
+.\.venv\Scripts\python.exe -m src.apu_headless info
+.\.venv\Scripts\python.exe -m src.lain_headless info
+.\.venv\Scripts\python.exe -m unittest discover -s tests -q
+```
+
+---
+
 ## 1. ¿Qué es este repo y por qué existe
 
 Este es un **pequeño repositorio laboratorio**, separado de producción, con su **propia base de datos de pruebas** (`canonico_lab.db`). Su propósito es iterar de forma segura y rápida sobre el ciclo de generación de APUs:

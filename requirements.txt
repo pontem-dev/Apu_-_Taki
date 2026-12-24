@@ -1,0 +1,20 @@
+# Dependencias de PU_LAB (Python 3.12)
+# Instalar en el venv del proyecto con: crear_venv.bat
+# o: python -m venv .venv && .venv\Scripts\python -m pip install -r requirements.txt
+
+# Backend / LLM / validacion
+requests==2.34.2
+pydantic==2.13.5
+
+# Front end Streamlit y datos
+streamlit==1.65.0
+pandas==3.0.6
+numpy==2.5.3
+
+# Excel y CLI
+openpyxl==3.1.5
+rich==15.0.0
+prompt_toolkit==3.0.53
+
+# Lain (DXF / ezdxf)
+ezdxf==1.4.4
