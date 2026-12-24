@@ -1,7 +1,7 @@
 # BACKLOG — Laboratorio APU (PU_LAB)
 
-> Fecha: 23/12/2026  
-> Último commit: `2ff1f9e`  
+> Fecha: 24/12/2026  
+> Último commit: `a205a80`  
 > Ramas: `main`
 
 ---
@@ -90,6 +90,7 @@
 | 4.113 | `src/apu_service.py`, `src/apu_headless.py`, `apu_headless.bat`, `docs/CONTRATO_CLI_APU.md`, `README.md`, `tests/test_lab_offline.py` | **Contrato CLI local JSON para otros repos**: `apu_headless` con stdout JSON único, stderr para progreso, request/response-file, envelope `schema_version 1.0`, exit codes y comandos generar/normalizar/obtener/listar/validar/editar/agregar/crear-insumo-faltante/resolver/aprobar/rechazar/Excel/promover con `--confirmar`. Documento de contrato para `presupuestos`/`presupuestos-vbs` y wrapper `.bat`. 24/24 tests OK | `60e8fb4` |
 | 4.114 | `src/lain/executor.py`, `src/lain/service.py`, `src/lain_headless.py`, `lain_headless.bat`, `docs/prompt_lain.md`, `docs/CONTRATO_CLI_LAIN.md`, `apps/laboratorio_app.py`, `tests/test_lab_offline.py`, `README.md` | **Lain operativo para esquemas DXF**: prompt → código Python `ezdxf` → validación AST/ejecución aislada con timeout → DXF verificado (capas ISO 13567, R2010, mm, bbox, entidades) + vista previa SVG; `thinking=disabled` para evitar JSON/código truncado; reintento si falla. Front end con prompt de ejemplo, código, preview y descargas. Prueba real del detalle Charofil 66x100 + CPVC generada en `data/dxf/` (135 entidades, 11 capas). 29/29 tests OK | `6b9cbec` |
 | 4.115 | `requirements.txt`, `crear_venv.bat`, `iniciar_laboratorio.bat`, `apu_headless.bat`, `lain_headless.bat`, `README.md` | **Entorno virtual reproducible**: `requirements.txt` con versiones fijadas (streamlit 1.65, pandas 3.0.6, numpy 2.5.3, pydantic 2.13.5, openpyxl 3.1.5, ezdxf 1.4.4, etc.), `crear_venv.bat` para crear/actualizar `.venv`, lanzadores con detección automática de `.venv`; `.venv` local creado y tests 29/29 OK dentro del venv | `2ff1f9e` |
+| 4.116 | `src/apu_service.py`, `src/apu_headless.py`, `docs/CONTRATO_CLI_APU.md`, `tests/test_lab_offline.py`, `README.md` | **`promover-staging` (Fase 2, bandeja SQL `costos_staging.db`)**: resuelve ruta por `--staging-db`/`PONTEM_STAGING_DB`; guardrail absoluto contra `costos_canonico.db`, `PONTEM_COSTOS_DB` y canónicas del lab (valida antes de abrir/crear la BD); solo borradores `aprobado`; tabla `propuesta_costeo` + índices; inserción atómica e idempotente por `(borrador_codigo, payload_hash)` SHA-256 determinista; insumos pendientes/provisionales en `advertencias[]` y `payload_json` sin inventar claves ni precios; soporte `--request-file`/`--response-file`; `promover --confirmar` queda legacy interno. 31/31 tests OK | `a205a80` |
 
 ---
 
@@ -322,7 +323,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 94 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos, revisión legible, lógica de desperdicio, APUs como auxiliares, auxiliares de catálogo PU2026, Lain operativo (DXF), sincronización Parte 1, cancelería Parte 2, front end, captura manual, edición/normalización, contrato CLI local y venv reproducible |
+| ✅ Corregido | 95 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos, revisión legible, lógica de desperdicio, APUs como auxiliares, auxiliares de catálogo PU2026, Lain operativo (DXF), sincronización Parte 1, cancelería Parte 2, front end, captura manual, edición/normalización, contrato CLI local, venv reproducible y staging SQL Fase 2 |
 | 🔴 Crítico | 0 | — |
 | 🟡 Alto | 0 | — |
 | 🟢 Medio | 0 | — |
