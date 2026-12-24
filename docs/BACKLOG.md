@@ -1,7 +1,7 @@
 # BACKLOG — Laboratorio APU (PU_LAB)
 
 > Fecha: 23/12/2026  
-> Último commit: `e8bf4c1`  
+> Último commit: `f96b0cb`  
 > Ramas: `main`
 
 ---
@@ -85,6 +85,7 @@
 | 4.108 | `src/canceleria/model.py`, `src/canceleria/apu.py`, `src/canceleria/export_excel.py`, `apps/canceleria_app.py`, `tests/test_lab_offline.py` | **Parte 2**: paquete de cancelería sin LLM con 102 partidas/9 folios desde `canonico_lab.db`, auditoría (subtotales ±$0.05, banderas DOBLE V3.1, descripción/perfil, cambios de medidas/escuadra, duplicados), modelo paramétrico WLS por grupo técnico exacto (peso 1/PU, error global ~0.33%), APU editable con jornadas híbridas y jornales de `v_cuadrilla_costo_jornal`, Excel de 4 hojas con fórmulas dinámicas y app Streamlit con 2 pestañas (AppTest carga 102 filas sin excepción) | `655e7be` |
 | 4.109 | `src/apu_builder.py`, `docs/prompt_apu.md` | `max_tokens=8192` y regla 19b de concisión para evitar JSON truncado del LLM en conceptos largos del lote Grupo C; piloto `--limite 3` generó 2 borradores (1 bloqueado correctamente por guardrail de clave no autorizada), sin promover a producción | `655e7be` |
 | 4.110 | `apps/laboratorio_app.py`, `.streamlit/config.toml`, `README.md`, `tests/test_lab_offline.py` | Front end Streamlit principal con cambio entre **Apu / Tako / Lain** (Apu como foco): generación, matriz, supuestos/alertas, pendientes con resolución, validación, aprobación/rechazo, bitácora/diff, Excel y promoción controlada; Tako conectado a `modo_tako`; Lain registrado con estatus y prompt visible. AppTest valida conmutación y 20/20 pruebas | `e8bf4c1` |
+| 4.111 | `src/apu_manual.py`, `apps/laboratorio_app.py`, `tests/test_lab_offline.py`, `README.md` | **Captura manual de insumos**: el ingeniero escribe líneas libres (`cantidad unidad descripción`), el sistema normaliza contra insumos/cuadrillas/equipos/APU/AUX sin precios, permite editar coincidencias/cantidades/rendimientos/porcentuales y crear un borrador manual o agregar componentes a un borrador existente con evento y correcciones. 21/21 tests OK | `f96b0cb` |
 
 ---
 
@@ -317,7 +318,7 @@ Items tomados de la auditoría de integridad del proyecto Control Obras (Supabas
 
 | Prioridad | Cantidad | Ejemplos |
 |-----------|----------|----------|
-| ✅ Corregido | 89 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos, revisión legible, lógica de desperdicio, APUs como auxiliares, auxiliares de catálogo PU2026, Lain, sincronización Parte 1, cancelería Parte 2 y front end |
+| ✅ Corregido | 90 | Todo el backlog crítico, alto y medio corregido, incluyendo A-06, hooks muertos, revisión legible, lógica de desperdicio, APUs como auxiliares, auxiliares de catálogo PU2026, Lain, sincronización Parte 1, cancelería Parte 2, front end y captura manual |
 | 🔴 Crítico | 0 | — |
 | 🟡 Alto | 0 | — |
 | 🟢 Medio | 0 | — |
