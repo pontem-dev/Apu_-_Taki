@@ -30,7 +30,17 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Los lanzadores `iniciar_laboratorio.bat`, `apu_headless.bat` y `lain_headless.bat` usan automáticamente `.venv\Scripts\python.exe` si existe (si no, caen a `python` del sistema). Para ejecutar comandos manualmente con el venv:
+Los lanzadores `iniciar_laboratorio.bat`, `apu_headless.bat` y `lain_headless.bat` usan automáticamente `.venv\Scripts\python.exe` si existe (si no, caen a `python` del sistema).
+
+Para abrir el laboratorio con doble clic o desde consola:
+
+```powershell
+C:\Pontem_dev\PU_LAB\iniciar_laboratorio.bat
+```
+
+`iniciar_laboratorio.bat` abre el navegador automáticamente (`headless = false` en `.streamlit/config.toml`). Si el laboratorio ya está corriendo en `http://localhost:8501`, detecta el servidor activo y solo abre el navegador en esa URL.
+
+Para ejecutar comandos manualmente con el venv:
 
 ```powershell
 .\.venv\Scripts\python.exe -m streamlit run apps\laboratorio_app.py
