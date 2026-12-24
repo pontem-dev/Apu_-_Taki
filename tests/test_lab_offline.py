@@ -724,6 +724,85 @@ class LabTestCase(unittest.TestCase):
         self.assertEqual(rows_g[0]["prioridad"], "1")
         self.assertFalse(any("precio" in c.lower() or "costo" in c.lower() for c in rows_g[0].keys()))
 
+    def test_captura_manual_normalizacion_y_borrador(self) -> None:
+        from src import apu_manual
+
+        parsed = apu_manual.parsear_linea_insumo("2.5 m3 concreto f'c=250")
+        self.assertEqual(parsed["cantidad"], 2.5)
+        self.assertEqual(parsed["unidad"], "m3")
+        self.assertEqual(parsed["descripcion"], "concreto f'c=250")
+        parsed_sin_unidad = apu_manual.parsear_linea_insumo("3 tornillo S1 para panel")
+        self.assertEqual(parsed_sin_unidad["cantidad"], 3.0)
+        self.assertEqual(parsed_sin_unidad["unidad"], "")
+        self.assertIn("tornillo", parsed_sin_unidad["descripcion"].lower())
+
+        cands = apu_manual.normalizar_insumo_manual("demolicion firme concreto 8 cm")
+        self.assertTrue(cands)
+        for c in cands:
+            self.assertIn("clave", c)
+            for prohibido in ("precio", "costo", "importe", "salario"):
+                self.assertFalse(any(prohibido in k.lower() for k in c.keys()))
+        chosen = cands[0]
+        comp = {
+            "tipo": chosen["tipo"],
+            "clave": chosen["clave"],
+            "descripcion": chosen["descripcion"],
+            "unidad": chosen["unidad"],
+            "modo_cantidad": "cantidad",
+            "cantidad": 0.25,
+            "factor_desperdicio": 0.0,
+            "confianza": 0.85,
+        }
+        res = apu_manual.crear_borrador_manual(
+            "Prueba captura manual",
+            "m2",
+            [comp],
+            clave_concepto="PRE-9994",
+            alcance="suministro_colocacion",
+        )
+        codigo = res["borrador_codigo"]
+        mirror = LAB_DIR / "data" / "borradores" / f"{codigo}.json"
+        try:
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["componentes"], 1)
+            draft = repo.obtener_borrador_por_codigo(codigo)
+            self.assertEqual(draft["estado"], "borrador_ia")
+            self.assertEqual(draft["modelo_llm"], "manual-humano")
+            self.assertEqual(len(json.loads(draft["payload_json"])["componentes"]), 1)
+            eventos = repo.listar_eventos_borrador(draft["id"])
+            self.assertTrue(any(e["evento"] == "generacion" for e in eventos))
+
+            res_add = apu_manual.agregar_componentes_manuales(
+                codigo, [self._comp_material(1, 1.0)], actor="USUARIO"
+            )
+            self.assertEqual(res_add["agregados"], 1)
+            self.assertEqual(res_add["total_componentes"], 2)
+            draft2 = repo.obtener_borrador_por_codigo(codigo)
+            self.assertEqual(draft2["estado"], "en_revision")
+            self.assertEqual(len(json.loads(draft2["payload_json"])["componentes"]), 2)
+            correcciones = repo.listar_correcciones(draft2["id"])
+            self.assertTrue(any(c["tipo_delta"] == "nuevo_componente" for c in correcciones))
+
+            with self.assertRaises(ValueError):
+                apu_manual.crear_borrador_manual(
+                    "Sin clave",
+                    "m2",
+                    [{
+                        "tipo": "material",
+                        "descripcion": "sin clave",
+                        "unidad": "pza",
+                        "modo_cantidad": "cantidad",
+                        "cantidad": 1.0,
+                    }],
+                )
+        finally:
+            if mirror.exists():
+                mirror.unlink()
+            try:
+                repo.conectar_laboratorio().close()
+            except Exception:
+                pass
+
     def test_id_temporal_unico_en_misma_sesion(self) -> None:
         from src.apu_tools import HerramientasApu
         from src.apu_models import ProponerInsumoNuevoArgs
@@ -1010,10 +1089,10 @@ class CanceleriaTestCase(unittest.TestCase):
         at = AppTest.from_file(str(app_path), default_timeout=30)
         at.run()
         self.assertFalse(at.exception, at.exception)
-        self.assertEqual(len(at.segmented_control), 1)
+        self.assertGreaterEqual(len(at.segmented_control), 1)
         self.assertEqual(list(at.segmented_control[0].options), ["Apu", "Tako", "Lain"])
         self.assertIn("Apu", at.header[0].value)
-        self.assertEqual(len(at.tabs), 3)
+        self.assertEqual(len(at.tabs), 4)
 
         at.segmented_control[0].set_value("Tako").run()
         self.assertFalse(at.exception, at.exception)

@@ -32,6 +32,7 @@ from src import apu_repository as repo
 from src.apu_builder import ApuBuilder
 from src.apu_cli import cargar_config
 from src.apu_excel import exportar_borrador_a_excel, importar_excel_revisado
+from src import apu_manual
 from src.apu_tools import HerramientasApu
 from src.apu_models import BuscarInsumoArgs
 from src.apu_guardrails import GuardrailViolation
@@ -225,7 +226,9 @@ def render_apu() -> None:
             "pero no generar nuevos hasta configurarla."
         )
 
-    tab_gen, tab_rev, tab_catalogo = st.tabs(["Nuevo borrador", "Revisar borrador", "Catálogo"])
+    tab_gen, tab_manual, tab_rev, tab_catalogo = st.tabs(
+        ["Nuevo borrador", "Captura manual", "Revisar borrador", "Catálogo"]
+    )
 
     # -----------------------------------------------------------------------
     # TAB: Nuevo borrador
@@ -289,6 +292,230 @@ def render_apu() -> None:
                     st.error(f"Guardrails bloquearon el borrador: {exc}")
                 except Exception as exc:
                     st.error(f"No se pudo generar el borrador: {exc}")
+
+    # -----------------------------------------------------------------------
+    # TAB: Captura manual (fallback si Apu no encuentra/complete insumos)
+    # -----------------------------------------------------------------------
+    with tab_manual:
+        st.subheader("Captura manual de insumos y normalización")
+        st.caption(
+            "Si Apu no encuentra o no completa un APU, escribe aquí tus insumos en texto libre "
+            "(ej. `0.5 m3 concreto f'c=250`, `2 jor cuadrilla albañil`). El sistema normaliza "
+            "cada línea contra el catálogo canónico (sin precios) y tú eliges la coincidencia."
+        )
+        activo_manual = st.session_state.get("apu_codigo_activo")
+        opciones_destino = ["Crear borrador manual nuevo"]
+        if activo_manual:
+            opciones_destino.append(f"Agregar al borrador activo ({activo_manual})")
+        destino_manual = st.segmented_control(
+            "Destino de la captura",
+            opciones_destino,
+            default=opciones_destino[0],
+            selection_mode="single",
+            required=True,
+            key=f"manual_destino_{activo_manual or 'nuevo'}",
+        )
+        if not destino_manual:
+            destino_manual = opciones_destino[0]
+        crear_nuevo_manual = destino_manual == opciones_destino[0]
+
+        if crear_nuevo_manual:
+            mc1, mc2, mc3, mc4 = st.columns([2.5, 1, 1.2, 1.3])
+            concepto_manual = mc1.text_input(
+                "Concepto del nuevo borrador",
+                placeholder="Ej. poste enterrado y embebido en concreto",
+                key="manual_concepto",
+            )
+            unidad_manual = mc2.text_input("Unidad", value="m2", key="manual_unidad")
+            clave_manual = mc3.text_input("Clave concepto (opcional)", value="", key="manual_clave")
+            alcance_manual = mc4.selectbox(
+                "Alcance",
+                ["ambiguo", "suministro_colocacion", "suministro"],
+                index=0,
+                key="manual_alcance",
+            )
+        else:
+            datos_act = obtener_borrador_por_codigo(activo_manual) if activo_manual else None
+            if datos_act:
+                st.info(
+                    f"Se agregarán componentes al borrador **{activo_manual}** · "
+                    f"{datos_act.get('concepto')} (estado: {_estado_badge(datos_act.get('estado', ''))})."
+                )
+
+        texto_lineas = st.text_area(
+            "Insumos (uno por línea: cantidad unidad descripción)",
+            height=150,
+            placeholder=(
+                "0.5 m3 concreto f'c=250 tma 19 mm\n"
+                "1.5 m3 excavacion manual en cepa terreno tipo I\n"
+                "0.25 jor cuadrilla albañil\n"
+                "12 pza tornillo S1 panel yeso"
+            ),
+            key="manual_lineas_texto",
+        )
+        if st.button("Normalizar líneas contra catálogo", icon=":material/search:", key="manual_btn_normalizar"):
+            norm = apu_manual.normalizar_lineas_manuales(texto_lineas)
+            if not norm:
+                st.warning("Escribe al menos una línea de insumo y vuelve a intentar.")
+            else:
+                st.session_state["manual_lineas_norm"] = norm
+                st.session_state["manual_norm_id"] = int(st.session_state.get("manual_norm_id", 0)) + 1
+                st.session_state.pop("manual_ultimo_error", None)
+
+        norm_id = int(st.session_state.get("manual_norm_id", 0))
+        norm_lineas = st.session_state.get("manual_lineas_norm", [])
+        componentes_manuales: list[dict[str, Any]] = []
+        errores_manual: list[str] = []
+
+        if norm_lineas:
+            st.markdown("##### Revisa las coincidencias y cantidades")
+            for i, item in enumerate(norm_lineas, start=1):
+                clave_key = f"man_{norm_id}_{i}"
+                candidatos = item.get("candidatos") or []
+                with st.container(border=True):
+                    st.markdown(f"**{i}. {item.get('linea_original')}**")
+                    if candidatos:
+                        opciones_cand = [
+                            f"{c.get('clave')} · {c.get('tipo')} · {c.get('unidad')} · "
+                            f"{str(c.get('descripcion') or '')[:95]} (coincidencia {float(c.get('coincidencia') or 0):.2f})"
+                            for c in candidatos
+                        ]
+                        sel = st.selectbox(
+                            "Coincidencia normalizada",
+                            opciones_cand,
+                            key=f"{clave_key}_cand",
+                        )
+                        elegido = candidatos[opciones_cand.index(sel)]
+                        clave_elegida = str(elegido.get("clave") or "")
+                        tipo_elegido = str(elegido.get("tipo") or "material")
+                        desc_elegida = str(elegido.get("descripcion") or item.get("descripcion") or "")
+                        unidad_elegida = str(elegido.get("unidad") or item.get("unidad") or "")
+                    else:
+                        st.warning(
+                            "Sin coincidencias automáticas. Escribe una clave manual o ajusta la descripción."
+                        )
+                        cm1, cm2 = st.columns(2)
+                        clave_elegida = cm1.text_input("Clave manual", key=f"{clave_key}_claveman")
+                        tipo_elegido = cm2.selectbox(
+                            "Tipo",
+                            ["material", "mano_obra", "equipo", "herramienta", "auxiliar"],
+                            key=f"{clave_key}_tipoman",
+                        )
+                        desc_elegida = str(item.get("descripcion") or "")
+                        unidad_elegida = str(item.get("unidad") or "")
+
+                    c1, c2, c3, c4, c5, c6 = st.columns([0.6, 1.2, 1.0, 1.1, 1.1, 1.4])
+                    usar = c1.checkbox("Usar", value=True, key=f"{clave_key}_usar")
+                    cantidad = c2.number_input(
+                        "Cantidad",
+                        min_value=0.0,
+                        value=float(item.get("cantidad") or 1.0),
+                        step=0.1,
+                        format="%.4f",
+                        key=f"{clave_key}_cant",
+                    )
+                    unidad = c3.text_input("Unidad", value=unidad_elegida, key=f"{clave_key}_uni")
+                    modo = c4.selectbox("Modo", ["cantidad", "rendimiento"], key=f"{clave_key}_modo")
+                    rendimiento = c5.number_input(
+                        "Rendimiento",
+                        min_value=0.0,
+                        value=0.0,
+                        step=0.5,
+                        format="%.4f",
+                        disabled=(modo != "rendimiento"),
+                        key=f"{clave_key}_rend",
+                    )
+                    unidad_tiempo = c6.text_input(
+                        "Unidad tiempo",
+                        value=("jor" if tipo_elegido == "mano_obra" else ""),
+                        disabled=(modo != "rendimiento"),
+                        key=f"{clave_key}_ut",
+                    )
+
+                    d1, d2, d3, d4 = st.columns([1, 1, 1, 4])
+                    desperdicio_pct = d1.number_input(
+                        "Desperdicio (%)", min_value=0.0, value=0.0, step=0.5, key=f"{clave_key}_desp"
+                    )
+                    es_porcentual = d2.checkbox("Porcentual", value=False, key=f"{clave_key}_pct")
+                    confianza_man = d3.number_input(
+                        "Confianza", min_value=0.0, max_value=1.0, value=0.8, step=0.05, key=f"{clave_key}_conf"
+                    )
+                    descripcion_man = d4.text_input(
+                        "Descripción", value=desc_elegida, key=f"{clave_key}_desc"
+                    )
+
+                    if usar:
+                        comp: dict[str, Any] = {
+                            "tipo": tipo_elegido,
+                            "clave": clave_elegida.strip() or None,
+                            "descripcion": descripcion_man.strip(),
+                            "unidad": unidad.strip(),
+                            "modo_cantidad": modo,
+                            "factor_desperdicio": float(desperdicio_pct) / 100.0,
+                            "es_porcentual": bool(es_porcentual),
+                            "es_estimado": False,
+                            "requiere_revision": False,
+                            "confianza": float(confianza_man),
+                            "nota": f"Captura manual normalizada (línea {i})",
+                        }
+                        if modo == "rendimiento":
+                            if rendimiento <= 0:
+                                errores_manual.append(f"Línea {i}: rendimiento debe ser mayor que 0")
+                            comp["rendimiento"] = float(rendimiento)
+                            comp["unidad_tiempo"] = unidad_tiempo.strip() or unidad.strip()
+                        else:
+                            comp["cantidad"] = float(cantidad)
+                        if not comp["clave"]:
+                            errores_manual.append(f"Línea {i}: falta clave normalizada")
+                        if not comp["descripcion"]:
+                            errores_manual.append(f"Línea {i}: falta descripción")
+                        if not comp["unidad"]:
+                            errores_manual.append(f"Línea {i}: falta unidad")
+                        componentes_manuales.append(comp)
+
+            for err in errores_manual:
+                st.error(err)
+            if not componentes_manuales:
+                st.info("Marca al menos una línea como «Usar» para agregarla.")
+            else:
+                etiqueta_btn = (
+                    "Crear borrador manual"
+                    if crear_nuevo_manual
+                    else f"Agregar {len(componentes_manuales)} componentes al borrador activo"
+                )
+                if st.button(
+                    etiqueta_btn,
+                    type="primary",
+                    icon=":material/save:",
+                    disabled=bool(errores_manual),
+                    key="manual_btn_guardar",
+                ):
+                    try:
+                        if crear_nuevo_manual:
+                            res = apu_manual.crear_borrador_manual(
+                                concepto=concepto_manual if "concepto_manual" in locals() else "",
+                                unidad=unidad_manual if "unidad_manual" in locals() else "pza",
+                                componentes=componentes_manuales,
+                                clave_concepto=(clave_manual.strip() or None) if "clave_manual" in locals() else None,
+                                alcance=alcance_manual if "alcance_manual" in locals() else "ambiguo",
+                            )
+                            st.session_state["apu_codigo_activo"] = res["borrador_codigo"]
+                            st.success(
+                                f"Borrador manual {res['borrador_codigo']} creado con "
+                                f"{res['componentes']} componentes."
+                            )
+                        else:
+                            res = apu_manual.agregar_componentes_manuales(
+                                activo_manual, componentes_manuales
+                            )
+                            st.success(
+                                f"Se agregaron {res['agregados']} componentes a {res['borrador_codigo']}."
+                            )
+                        st.session_state.pop("manual_lineas_norm", None)
+                        st.session_state.pop("manual_ultimo_error", None)
+                        refrescar_datos()
+                    except Exception as exc:
+                        st.error(f"No se pudo guardar la captura manual: {exc}")
 
     # -----------------------------------------------------------------------
     # TAB: Revisar borrador

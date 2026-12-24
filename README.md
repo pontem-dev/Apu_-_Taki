@@ -402,7 +402,7 @@ cd C:\Pontem_dev\PU_LAB
 python -m streamlit run apps\laboratorio_app.py
 ```
 
-- **Apu (foco principal)**: generar borradores desde lenguaje natural, revisar matriz de componentes, supuestos/alertas, insumos pendientes (`/resolver`), validación de guardrails, aprobar/rechazar, bitácora/diff, exportar/importar Excel y promoción controlada con confirmación explícita. Incluye pestaña de consulta de catálogo sin precios.
+- **Apu (foco principal)**: generar borradores desde lenguaje natural, revisar matriz de componentes, supuestos/alertas, insumos pendientes (`/resolver`), validación de guardrails, aprobar/rechazar, bitácora/diff, exportar/importar Excel y promoción controlada con confirmación explícita. Incluye pestaña de consulta de catálogo sin precios y **Captura manual**: escribes insumos en texto libre (`0.5 m3 concreto f'c=250`), el sistema los normaliza contra insumos/cuadrillas/equipos/APUs/AUX y puedes crear un borrador manual o agregarlos a un borrador existente.
 - **Tako**: cuantificación de takeoffs desde el prompt del especialista.
 - **Lain**: módulo DXF registrado (`docs/prompt_lain.md`); interfaz de generación en preparación.
 
