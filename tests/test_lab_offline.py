@@ -848,6 +848,212 @@ class LabTestCase(unittest.TestCase):
             except Exception:
                 pass
 
+    def test_promover_staging_aprobado_idempotente_y_guardrails(self) -> None:
+        import contextlib
+        import hashlib
+        import io
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from src import apu_headless
+
+        def run_cli(*args: str):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = apu_headless.main(list(args))
+            raw = buf.getvalue()
+            self.assertTrue(raw.lstrip().startswith("{"), raw[:200])
+            self.assertTrue(raw.rstrip().endswith("}"), raw[-200:])
+            return rc, json.loads(raw), raw
+
+        tmp = Path(tempfile.mkdtemp(prefix="staging_test_"))
+        staging = tmp / "costos_staging.db"
+        try:
+            self._crear_borrador("BR-STG-1", "PRE-STG-1", [self._comp_material(0)])
+            rc, env, raw = run_cli(
+                "promover-staging", "--borrador", "BR-STG-1",
+                "--aprobado-por", "Ing. Test", "--staging-db", str(staging),
+            )
+            self.assertEqual(rc, 0, env)
+            self.assertEqual(env["schema_version"], "1.0")
+            self.assertEqual(env["comando"], "promover-staging")
+            self.assertTrue(env["ok"])
+            self.assertEqual(env["exit_code"], 0)
+            self.assertEqual(env["errores"], [])
+            data = env["data"]
+            for key in (
+                "borrador_codigo", "clave_concepto", "estado_costeo",
+                "payload_hash", "duplicado", "db", "id",
+            ):
+                self.assertIn(key, data)
+            self.assertEqual(data["borrador_codigo"], "BR-STG-1")
+            self.assertEqual(data["clave_concepto"], "PRE-STG-1")
+            self.assertEqual(data["estado_costeo"], "pendiente")
+            self.assertFalse(data["duplicado"])
+            self.assertEqual(len(data["payload_hash"]), 64)
+            self.assertEqual(Path(data["db"]), staging.resolve())
+
+            con = sqlite3.connect(str(staging))
+            con.row_factory = sqlite3.Row
+            try:
+                row = dict(con.execute("SELECT * FROM propuesta_costeo").fetchone())
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM propuesta_costeo").fetchone()[0], 1)
+                self.assertEqual(row["borrador_codigo"], "BR-STG-1")
+                self.assertEqual(row["clave_concepto"], "PRE-STG-1")
+                self.assertEqual(row["accion"], "alta_apu")
+                self.assertEqual(row["estado_costeo"], "pendiente")
+                self.assertEqual(row["aprobado_por_lab"], "Ing. Test")
+                self.assertEqual(
+                    hashlib.sha256(row["payload_json"].encode("utf-8")).hexdigest(),
+                    row["payload_hash"],
+                )
+                payload = json.loads(row["payload_json"])
+                self.assertEqual(payload["clave_concepto"], "PRE-STG-1")
+                self.assertEqual(payload["descripcion"], self.concepto["descripcion"])
+                self.assertEqual(payload["unidad"], self.concepto["unidad"])
+                self.assertEqual(payload["alcance"], "suministro_colocacion")
+                self.assertEqual(len(payload["componentes"]), 1)
+                self.assertIn("insumos_faltantes", payload)
+                self.assertIn("revision", payload)
+                self.assertEqual(payload["revision"]["estado"], "aprobado")
+                self.assertEqual(payload["revision"]["aprobado_por_lab"], "Ing. Test")
+                self.assertFalse(
+                    any(
+                        prohibido in k.lower()
+                        for prohibido in ("precio", "costo", "importe", "salario")
+                        for k in payload.keys()
+                    ),
+                    "payload_json de staging no debe exponer precios/costos",
+                )
+            finally:
+                con.close()
+
+            # Segunda corrida: idempotente por (borrador_codigo, payload_hash)
+            rc2, env2, _ = run_cli(
+                "promover-staging", "--borrador", "BR-STG-1",
+                "--aprobado-por", "Ing. Test", "--staging-db", str(staging),
+            )
+            self.assertEqual(rc2, 0, env2)
+            self.assertTrue(env2["data"]["duplicado"])
+            self.assertEqual(env2["data"]["id"], data["id"])
+            self.assertEqual(env2["data"]["payload_hash"], data["payload_hash"])
+            con = sqlite3.connect(str(staging))
+            try:
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM propuesta_costeo").fetchone()[0], 1)
+            finally:
+                con.close()
+
+            # Soporte --request-file / --response-file y resolución por PONTEM_STAGING_DB
+            self._crear_borrador("BR-STG-2", "PRE-STG-2", [self._comp_material(1)])
+            req_file = tmp / "req.json"
+            resp_file = tmp / "resp.json"
+            req_file.write_text(
+                json.dumps({
+                    "borrador": "BR-STG-2",
+                    "aprobado_por": "Ing. Request",
+                    "staging_db": str(staging),
+                    "notas": "desde request-file",
+                }),
+                encoding="utf-8",
+            )
+            rc3, env3, raw3 = run_cli(
+                "promover-staging", "--request-file", str(req_file),
+                "--response-file", str(resp_file),
+            )
+            self.assertEqual(rc3, 0, env3)
+            self.assertTrue(env3["ok"])
+            self.assertEqual(env3["data"]["borrador_codigo"], "BR-STG-2")
+            self.assertEqual(json.loads(resp_file.read_text(encoding="utf-8")), env3)
+
+            # Guardar y resolver staging desde variable de entorno (sin --staging-db)
+            with patch.dict(os.environ, {"PONTEM_STAGING_DB": str(staging)}):
+                rc4, env4, _ = run_cli(
+                    "promover-staging", "--borrador", "BR-STG-2",
+                    "--aprobado-por", "Ing. Request",
+                )
+            self.assertEqual(rc4, 0, env4)
+            self.assertEqual(env4["data"]["id"], env3["data"]["id"])
+            self.assertTrue(env4["data"]["duplicado"])
+
+            # Borrador no aprobado: falla sin escribir
+            self._crear_borrador(
+                "BR-STG-IA", "PRE-STG-IA", [self._comp_material(0)], estado="borrador_ia"
+            )
+            con = sqlite3.connect(str(staging))
+            antes = con.execute("SELECT COUNT(*) FROM propuesta_costeo").fetchone()[0]
+            con.close()
+            rc_ia, env_ia, _ = run_cli(
+                "promover-staging", "--borrador", "BR-STG-IA",
+                "--aprobado-por", "Ing. Test", "--staging-db", str(staging),
+            )
+            self.assertNotEqual(rc_ia, 0)
+            self.assertFalse(env_ia["ok"])
+            self.assertEqual(env_ia["errores"][0]["codigo"], "estado_invalido")
+            con = sqlite3.connect(str(staging))
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM propuesta_costeo").fetchone()[0], antes)
+            con.close()
+
+            # Guardrail absoluto: nombre costos_canonico.db prohibido y no debe crearse
+            canon_nombre = tmp / "costos_canonico.db"
+            rc_c, env_c, _ = run_cli(
+                "promover-staging", "--borrador", "BR-STG-1",
+                "--aprobado-por", "Ing. Test", "--staging-db", str(canon_nombre),
+            )
+            self.assertNotEqual(rc_c, 0)
+            self.assertFalse(env_c["ok"])
+            self.assertEqual(env_c["errores"][0]["codigo"], "staging_prohibido")
+            self.assertFalse(canon_nombre.exists())
+
+            # Guardrail: misma ruta que PONTEM_COSTOS_DB (archivo existente no se toca)
+            canon_env = tmp / "mi_canonico.db"
+            canon_env.write_bytes(b"SENTINEL-CANONICO")
+            with patch.dict(os.environ, {"PONTEM_COSTOS_DB": str(canon_env)}):
+                rc_env, env_env, _ = run_cli(
+                    "promover-staging", "--borrador", "BR-STG-1",
+                    "--aprobado-por", "Ing. Test", "--staging-db", str(canon_env),
+                )
+            self.assertNotEqual(rc_env, 0)
+            self.assertFalse(env_env["ok"])
+            self.assertEqual(env_env["errores"][0]["codigo"], "staging_prohibido")
+            self.assertEqual(canon_env.read_bytes(), b"SENTINEL-CANONICO")
+
+            # Sin --staging-db ni PONTEM_STAGING_DB
+            with patch.dict(os.environ, {"PONTEM_STAGING_DB": ""}):
+                rc_nc, env_nc, _ = run_cli(
+                    "promover-staging", "--borrador", "BR-STG-1", "--aprobado-por", "Ing. Test"
+                )
+            self.assertNotEqual(rc_nc, 0)
+            self.assertFalse(env_nc["ok"])
+            self.assertEqual(env_nc["errores"][0]["codigo"], "staging_no_configurado")
+
+            # Insumos pendientes sin resolver: se marca en advertencias y payload
+            self._crear_borrador("BR-STG-PEND", "PRE-STG-PEND", [self._comp_material(0)])
+            datos_p = repo.obtener_borrador_por_codigo("BR-STG-PEND")
+            repo.registrar_insumo_pendiente(
+                "tmp-stg-pend-001", datos_p["sesion_id"], datos_p["id"],
+                "mano_obra", "Cuadrilla provisional", "jor", "pendiente de clave",
+            )
+            rc_p, env_p, _ = run_cli(
+                "promover-staging", "--borrador", "BR-STG-PEND",
+                "--aprobado-por", "Ing. Test", "--staging-db", str(staging),
+            )
+            self.assertEqual(rc_p, 0, env_p)
+            self.assertTrue(env_p["ok"])
+            self.assertTrue(env_p["advertencias"])
+            con = sqlite3.connect(str(staging))
+            con.row_factory = sqlite3.Row
+            try:
+                row_p = dict(con.execute(
+                    "SELECT * FROM propuesta_costeo WHERE borrador_codigo='BR-STG-PEND'"
+                ).fetchone())
+                payload_p = json.loads(row_p["payload_json"])
+                self.assertEqual(len(payload_p["insumos_faltantes"]), 1)
+                self.assertEqual(payload_p["insumos_faltantes"][0]["estado"], "pendiente")
+            finally:
+                con.close()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_id_temporal_unico_en_misma_sesion(self) -> None:
         from src.apu_tools import HerramientasApu
         from src.apu_models import ProponerInsumoNuevoArgs
@@ -1348,6 +1554,31 @@ class HeadlessContratoTestCase(unittest.TestCase):
         self.assertEqual(payload["exit_code"], 5)
         self.assertEqual(payload["errores"][0]["codigo"], "no_encontrado")
         self.assertIsNone(payload["data"])
+
+    def test_promover_staging_stdout_json_v1_puro_en_subproceso(self) -> None:
+        import tempfile
+
+        tmp = Path(tempfile.mkdtemp(prefix="apu_stg_cli_"))
+        try:
+            staging = tmp / "costos_staging.db"
+            proc, payload = self._run_cli(
+                "promover-staging",
+                "--borrador", "NO-EXISTE-STAGING",
+                "--aprobado-por", "Ing. Test",
+                "--staging-db", str(staging),
+            )
+            self.assertEqual(proc.returncode, 5)
+            self.assertEqual(proc.stdout.lstrip()[:1], "{")
+            self.assertEqual(proc.stdout.rstrip()[-1:], "}")
+            self.assertEqual(payload["schema_version"], "1.0")
+            self.assertEqual(payload["comando"], "promover-staging")
+            self.assertFalse(payload["ok"])
+            self.assertEqual(payload["exit_code"], 5)
+            self.assertIsNone(payload["data"])
+            self.assertEqual(payload["errores"][0]["codigo"], "no_encontrado")
+            self.assertFalse(staging.exists())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def test_response_file_identico_a_stdout(self) -> None:
         import tempfile

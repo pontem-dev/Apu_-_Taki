@@ -15,7 +15,8 @@ otro repo / front end  ──(subprocess + JSON)──>  apu_headless.py  ──
 - El consumidor solo envía un comando/JSON y recibe un JSON.
 - El front end de cada repo presenta el resultado como quiera (PySide6, consola, web interna, etc.).
 - **Regla financiera:** el LLM nunca ve precios y las respuestas de `apu_headless` tampoco devuelven precios/costos unitarios.
-- La única escritura a producción (`costos_canonico.db`) es el comando `promover`, que exige `--confirmar` explícito.
+- La ruta recomendada para otros repos es `promover-staging`: registra el borrador aprobado en `costos_staging.db` (bandeja de propuestas, Fase 2) y **nunca** escribe en `costos_canonico.db`.
+- La escritura directa a producción (`costos_canonico.db`) es el comando legacy `promover`, que exige `--confirmar` explícito y queda reservado para uso interno controlado del laboratorio.
 
 ## 2. Formas de invocación
 
@@ -73,7 +74,7 @@ Requisitos del proceso: Python 3.12 con `requests`, `pydantic`, `openpyxl` (disp
 
 ### Códigos de error principales
 
-`entrada_invalida`, `sin_api_key`, `no_encontrado`, `validacion`, `guardrail`, `llm_error`, `estado_invalido`, `confirmacion_requerida`, `exportacion`, `promocion`, `error_interno`, `io_error`.
+`entrada_invalida`, `sin_api_key`, `no_encontrado`, `validacion`, `guardrail`, `llm_error`, `estado_invalido`, `confirmacion_requerida`, `exportacion`, `promocion`, `staging_no_configurado`, `staging_prohibido`, `staging_error`, `error_interno`, `io_error`.
 
 ## 4. Comandos
 
@@ -95,7 +96,8 @@ Requisitos del proceso: Python 3.12 con `requests`, `pydantic`, `openpyxl` (disp
 | `rechazar` | `--borrador`, `--motivo`, `--actor` | `estado=rechazado` |
 | `exportar-excel` | `--borrador`, `--salida` opcional | `archivo` `.xlsx` |
 | `importar-excel` | `--borrador`, `--archivo`, `--revisado-por` | resumen de deltas importados |
-| `promover` | `--borrador`, `--aprobado-por`, **`--confirmar`** | resultado de promoción a `costos_canonico.db`; advertencias |
+| `promover-staging` | `--borrador` (req), `--aprobado-por`, `--staging-db` opcional o env `PONTEM_STAGING_DB`, `--notas` opcional; también `--request-file`/`--request-json`/`--response-file` | `borrador_codigo`, `clave_concepto`, `estado_costeo`, `payload_hash`, `duplicado`, `db`, `id`; advertencias en el sobre |
+| `promover` | `--borrador`, `--aprobado-por`, **`--confirmar`** | LEGACY / solo uso interno del lab: promoción directa a `costos_canonico.db`; advertencias |
 
 ## 5. Request JSON para comandos estructurados
 
@@ -175,6 +177,72 @@ Para `editar-componentes`, `componentes` es la lista completa que reemplaza la a
 
 Devuelve `id_temporal` (ej. `tmp-2026...-001`). Después se asigna al componente usando `editar-componentes`/`agregar-componentes` con `clave=null` e `id_temporal=...`.
 
+### `promover-staging` (Fase 2 — bandeja `costos_staging.db`)
+
+Invocación exacta que consume `Presupuestos-excel`:
+
+```powershell
+python src\apu_headless.py promover-staging --borrador <CODIGO> --aprobado-por <ACTOR> [--staging-db <RUTA>]
+```
+
+También acepta `--request-file <json>` / `--request-json '<json>'` (campos `borrador` o `borrador_codigo`, `aprobado_por`, `staging_db`, `notas`) y `--response-file <ruta>`.
+
+**Resolución de la BD de staging y guardrail absoluto:**
+- Ruta: `--staging-db` o variable de entorno `PONTEM_STAGING_DB`. Si falta: `ok=false`, error `staging_no_configurado` (exit 2).
+- Se rechaza con `staging_prohibido` (exit 3) si el destino se llama `costos_canonico.db` o resuelve a la misma ruta que `PONTEM_COSTOS_DB`, `repo.PRODUCCION_DB` (`costos_canonico.db` de Costeo) o `canonico_lab.db` del lab. La validación ocurre **antes** de crear directorios o abrir la BD.
+- `promover-staging` nunca toca `costos_canonico.db` ni modifica el estado del borrador en `laboratorio_apu.db`.
+
+**Reglas del borrador:**
+- Debe existir en `laboratorio_apu.db` y estar en estado exactamente `aprobado`; si no, `ok=false` (`no_encontrado` exit 5 / `estado_invalido` exit 3) sin escribir en staging.
+- Debe tener `clave_concepto`.
+- Si hay `insumo_pendiente` sin resolver o componentes provisionales (`id_temporal`/sin clave), se registran explícitamente en `advertencias[]` y en `payload_json` (`insumos_faltantes`, `componentes_provisionales`), sin inventar claves oficiales.
+
+**Tabla de control e idempotencia:**
+`costos_staging.db` (si no existe se crea con esta tabla; si ya existe como clon/esquema canónico se conserva) asegura:
+
+```sql
+CREATE TABLE IF NOT EXISTS propuesta_costeo (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    borrador_codigo  TEXT NOT NULL,
+    clave_concepto   TEXT NOT NULL,
+    accion           TEXT NOT NULL DEFAULT 'alta_apu',
+    estado_costeo    TEXT NOT NULL DEFAULT 'pendiente'
+                     CHECK (estado_costeo IN ('pendiente','aprobada','rechazada','importada')),
+    aprobado_por_lab TEXT NOT NULL DEFAULT '',
+    payload_json     TEXT NOT NULL,
+    payload_hash     TEXT NOT NULL,
+    creado_en        TEXT NOT NULL,
+    actualizado_en   TEXT NOT NULL,
+    notas            TEXT NOT NULL DEFAULT '',
+    UNIQUE (borrador_codigo, payload_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_propuesta_costeo_estado
+    ON propuesta_costeo (estado_costeo);
+CREATE INDEX IF NOT EXISTS idx_propuesta_costeo_borrador
+    ON propuesta_costeo (borrador_codigo);
+```
+
+- `payload_json`: `json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)`.
+- `payload_hash`: SHA-256 hex del `payload_json` UTF-8.
+- Idempotencia por `(borrador_codigo, payload_hash)`: si ya existe, devuelve `ok=true`, `duplicado=true`, mismo `id` y sin insertar otra fila.
+- Contenido de `payload_json`: `tipo="propuesta_apu"`, `borrador_codigo`, `clave_concepto`, `descripcion`, `unidad`, `alcance`, `base_similar_id`, `componentes[]`, `insumos_faltantes[]`, `componentes_provisionales[]`, `supuestos[]`, `alertas[]`, `referencias_usadas[]`, `rendimiento_referencia`, `revision{estado, revisado_por, aprobado_por, aprobado_en, aprobado_por_lab, actualizado_en}`, `advertencias_staging[]`. Sin precios ni costos.
+
+**Respuesta `data` (éxito):**
+
+```json
+{
+  "borrador_codigo": "BR-a288931c",
+  "clave_concepto": "PRE-0332",
+  "estado_costeo": "pendiente",
+  "payload_hash": "64-hex-sha256",
+  "duplicado": false,
+  "db": "C:\\Pontem_dev\\costeo\\costos_staging.db",
+  "id": 1
+}
+```
+
+Los avisos (insumos pendientes/provisionales) van en el arreglo `advertencias[]` del sobre JSON.
+
 ## 6. Flujos típicos desde otro front end
 
 ### A. Generar con Apu y presentar fallas para edición
@@ -187,7 +255,8 @@ Devuelve `id_temporal` (ej. `tmp-2026...-001`). Después se asigna al componente
 6. `validar --borrador BR-...`
 7. Cuando el ingeniero apruebe: `aprobar --borrador BR-... --revisado-por USUARIO --aprobado-por USUARIO`
 8. Opcional: `exportar-excel --borrador BR-... --salida ...`
-9. Promoción controlada solo si el humano lo confirma: `promover --borrador BR-... --aprobado-por USUARIO --confirmar`
+9. Enviar a la bandeja de staging SQL (Fase 2): `promover-staging --borrador BR-... --aprobado-por USUARIO --staging-db C:\Pontem_dev\costeo\costos_staging.db`
+10. La promoción directa a producción (`promover --borrador BR-... --aprobado-por USUARIO --confirmar`) queda separada como uso interno controlado del lab; **nunca** se usa desde `promover-staging`.
 
 ### B. Borrador manual desde cero
 
@@ -229,6 +298,7 @@ Leer `resp.json` (UTF-8) y revisar `ok`, `exit_code`, `data`, `errores`. `--resp
 - **Local:** no hay endpoint HTTP/HTTPS ni publicación; solo proceso/SQLite/API del LLM configurada.
 - **Sin precios al LLM ni a las respuestas de generación/normalización.** Los costos reales viven en `costos_canonico.db` y se consultan por las vistas de costeo, no por este contrato.
 - **Concurrencia:** SQLite local usa `busy_timeout`; evitar ejecuciones masivas concurrentes sobre el mismo borrador.
-- **Promoción:** solo `promover --confirmar`; no automatizar desde el front sin confirmación humana explícita.
+- **Staging (Fase 2):** `promover-staging` solo escribe en `costos_staging.db` (nunca en `costos_canonico.db`), es idempotente por `(borrador_codigo, payload_hash)` y exige borrador `aprobado`.
+- **Promoción directa:** `promover --confirmar` queda como legacy/solo uso interno del lab; no automatizar desde el front sin confirmación humana explícita.
 - **Versionado:** `schema_version` en cada respuesta; cambios incompatibles incrementan la versión.
 - **Auditoría:** las operaciones modifican `laboratorio_apu.db` (borradores, eventos, correcciones) y la bitácora; `info` nunca muestra la API key.

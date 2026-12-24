@@ -212,6 +212,16 @@ def construir_parser() -> argparse.ArgumentParser:
     p.add_argument("--aprobado-por", default="USUARIO")
     p.add_argument("--confirmar", action="store_true")
     _add_output_args(p)
+
+    p = sub.add_parser(
+        "promover-staging",
+        help="Registra un borrador aprobado en costos_staging.db (Fase 2; nunca toca la canónica)",
+    )
+    p.add_argument("--borrador", default=None)
+    p.add_argument("--aprobado-por", default=None)
+    p.add_argument("--staging-db", default=None)
+    p.add_argument("--notas", default=None)
+    _add_request_args(p)
     return parser
 
 
@@ -271,6 +281,37 @@ def _despachar(args: argparse.Namespace) -> tuple[Any, list[Any]]:
         return apu_service.promover(
             args.borrador, aprobado_por=args.aprobado_por, confirmar=bool(args.confirmar)
         ), []
+    if cmd == "promover-staging":
+        req: dict[str, Any] = {}
+        if getattr(args, "request_file", None) or getattr(args, "request_json", None):
+            req = _leer_request(args)
+        borrador = (
+            getattr(args, "borrador", None)
+            or req.get("borrador")
+            or req.get("borrador_codigo")
+        )
+        if not borrador:
+            raise ErrorServicio(
+                "entrada_invalida", "Debe indicar --borrador (o borrador/borrador_codigo en request)", exit_code=2
+            )
+        aprobado_por = (
+            getattr(args, "aprobado_por", None)
+            or req.get("aprobado_por")
+            or req.get("actor")
+            or "USUARIO"
+        )
+        staging_db = getattr(args, "staging_db", None) or req.get("staging_db")
+        notas = getattr(args, "notas", None)
+        if notas is None:
+            notas = req.get("notas") or ""
+        data = apu_service.promover_staging(
+            borrador_codigo=str(borrador),
+            aprobado_por=str(aprobado_por),
+            staging_db=str(staging_db) if staging_db else None,
+            notas=str(notas),
+        )
+        advertencias = data.pop("advertencias", []) or []
+        return data, advertencias
     raise ErrorServicio("comando_invalido", f"Comando no soportado: {cmd}", exit_code=2)
 
 

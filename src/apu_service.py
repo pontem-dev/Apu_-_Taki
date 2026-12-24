@@ -14,9 +14,13 @@ No abre servidores ni usa HTTPS: todo es local (SQLite + proceso/CLI).
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
+import os
+import sqlite3
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -47,7 +51,30 @@ COMANDOS = (
     "exportar-excel",
     "importar-excel",
     "promover",
+    "promover-staging",
 )
+
+_DDL_PROPUESTA_COSTEO = """
+CREATE TABLE IF NOT EXISTS propuesta_costeo (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    borrador_codigo  TEXT NOT NULL,
+    clave_concepto   TEXT NOT NULL,
+    accion           TEXT NOT NULL DEFAULT 'alta_apu',
+    estado_costeo    TEXT NOT NULL DEFAULT 'pendiente'
+                     CHECK (estado_costeo IN ('pendiente','aprobada','rechazada','importada')),
+    aprobado_por_lab TEXT NOT NULL DEFAULT '',
+    payload_json     TEXT NOT NULL,
+    payload_hash     TEXT NOT NULL,
+    creado_en        TEXT NOT NULL,
+    actualizado_en   TEXT NOT NULL,
+    notas            TEXT NOT NULL DEFAULT '',
+    UNIQUE (borrador_codigo, payload_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_propuesta_costeo_estado
+    ON propuesta_costeo (estado_costeo);
+CREATE INDEX IF NOT EXISTS idx_propuesta_costeo_borrador
+    ON propuesta_costeo (borrador_codigo);
+"""
 
 
 class ErrorServicio(Exception):
@@ -430,6 +457,236 @@ def importar_excel(borrador_codigo: str, archivo: str, revisado_por: str = "USUA
         return importar_excel_revisado(borrador_codigo, str(ruta), revisado_por.strip() or "USUARIO")
     except ValueError as exc:
         raise ErrorServicio("validacion", str(exc), exit_code=3)
+
+
+def _misma_ruta(a: Path | str, b: Path | str) -> bool:
+    try:
+        ra = Path(a).expanduser().resolve()
+        rb = Path(b).expanduser().resolve()
+    except Exception:
+        return False
+    return os.path.normcase(str(ra)) == os.path.normcase(str(rb))
+
+
+def _resolver_y_validar_staging(staging_db: Optional[str]) -> Path:
+    """Resuelve --staging-db / PONTEM_STAGING_DB y bloquea cualquier ruta canónica."""
+    raw = staging_db if staging_db is not None else os.environ.get("PONTEM_STAGING_DB")
+    if not raw or not str(raw).strip():
+        raise ErrorServicio(
+            "staging_no_configurado",
+            "Configure --staging-db o la variable PONTEM_STAGING_DB apuntando a costos_staging.db",
+            exit_code=2,
+        )
+    db_path = Path(str(raw).strip()).expanduser().resolve()
+    if db_path.name.lower() == "costos_canonico.db":
+        raise ErrorServicio(
+            "staging_prohibido",
+            "Prohibido escribir en costos_canonico.db: promover-staging solo puede apuntar a costos_staging.db",
+            exit_code=3,
+        )
+    prohibidas: list[tuple[str, str]] = [
+        ("PRODUCCION_DB del laboratorio", str(repo.PRODUCCION_DB)),
+        ("canonico_lab.db del laboratorio", str(repo.CANONICO_DB)),
+    ]
+    env_costos = os.environ.get("PONTEM_COSTOS_DB")
+    if env_costos and env_costos.strip():
+        prohibidas.append(("PONTEM_COSTOS_DB", env_costos.strip()))
+    for etiqueta, ruta_prohibida in prohibidas:
+        if _misma_ruta(db_path, ruta_prohibida):
+            raise ErrorServicio(
+                "staging_prohibido",
+                f"La BD de staging no puede resolver a la misma ruta que {etiqueta} ({ruta_prohibida})",
+                exit_code=3,
+            )
+    return db_path
+
+
+def _hash_payload_staging(payload: dict[str, Any]) -> tuple[str, str]:
+    """Serializa de forma determinista y devuelve (payload_json, sha256_hex)."""
+    payload_json = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+    payload_hash = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+    return payload_json, payload_hash
+
+
+def promover_staging(
+    borrador_codigo: str,
+    aprobado_por: str = "USUARIO",
+    staging_db: Optional[str] = None,
+    notas: str = "",
+) -> dict[str, Any]:
+    """Registra una propuesta de APU aprobado en costos_staging.db (Fase 2).
+
+    Nunca escribe en costos_canonico.db ni modifica el estado del borrador.
+    Idempotente por (borrador_codigo, payload_hash)."""
+    codigo = str(borrador_codigo or "").strip()
+    if not codigo:
+        raise ErrorServicio("entrada_invalida", "borrador_codigo es obligatorio", exit_code=2)
+    actor = str(aprobado_por or "USUARIO").strip() or "USUARIO"
+
+    # Guardrail absoluto: validar la ruta ANTES de tocar cualquier BD
+    db_path = _resolver_y_validar_staging(staging_db)
+
+    datos = _borrador_existente(codigo)
+    if datos.get("estado") != "aprobado":
+        raise ErrorServicio(
+            "estado_invalido",
+            f"Solo borradores en estado 'aprobado' pueden promoverse a staging "
+            f"(estado actual: {datos.get('estado')!r})",
+            exit_code=3,
+        )
+    clave = str(datos.get("clave_concepto") or "").strip()
+    if not clave:
+        raise ErrorServicio(
+            "validacion",
+            "El borrador aprobado no tiene clave_concepto; no se puede registrar en staging",
+            exit_code=3,
+        )
+
+    payload_lab = json.loads(datos.get("payload_json") or "{}")
+    componentes = payload_lab.get("componentes") or []
+    pendientes = repo.listar_insumos_pendientes(borrador_id=datos["id"], estado=None)
+    pendientes_abiertos = [p for p in pendientes if p.get("estado") == "pendiente"]
+    provisionales = [
+        c for c in componentes
+        if c.get("id_temporal") or not c.get("clave")
+    ]
+
+    advertencias: list[str] = []
+    if pendientes_abiertos:
+        ids = ", ".join(str(p.get("id_temporal")) for p in pendientes_abiertos)
+        advertencias.append(
+            f"{len(pendientes_abiertos)} insumo(s) pendiente(s) sin resolver ({ids}); "
+            "se incluyen en payload_json.insumos_faltantes sin inventar claves oficiales"
+        )
+    if provisionales:
+        advertencias.append(
+            f"{len(provisionales)} componente(s) provisional(es) con id_temporal/sin clave "
+            "incluidos en payload_json.componentes_provisionales"
+        )
+
+    revision = {
+        "estado": datos.get("estado"),
+        "revisado_por": datos.get("revisado_por"),
+        "aprobado_por": datos.get("aprobado_por"),
+        "aprobado_en": datos.get("aprobado_en"),
+        "aprobado_por_lab": actor,
+        "actualizado_en": datos.get("actualizado_en"),
+    }
+    payload_propuesta = {
+        "tipo": "propuesta_apu",
+        "schema_version": SCHEMA_VERSION,
+        "borrador_codigo": codigo,
+        "clave_concepto": clave,
+        "descripcion": datos.get("concepto"),
+        "unidad": datos.get("unidad"),
+        "alcance": datos.get("alcance"),
+        "base_similar_id": datos.get("base_similar_id"),
+        "componentes": componentes,
+        "insumos_faltantes": pendientes_abiertos,
+        "componentes_provisionales": provisionales,
+        "supuestos": payload_lab.get("supuestos") or [],
+        "alertas": payload_lab.get("alertas") or [],
+        "referencias_usadas": payload_lab.get("referencias_usadas") or [],
+        "rendimiento_referencia": payload_lab.get("rendimiento_referencia"),
+        "revision": revision,
+        "advertencias_staging": advertencias,
+    }
+    payload_json, payload_hash = _hash_payload_staging(payload_propuesta)
+    ahora = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+    try:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(db_path), timeout=30)
+    except Exception as exc:
+        raise ErrorServicio("staging_error", f"No se pudo abrir/crear la BD de staging: {exc}", exit_code=1)
+    try:
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA busy_timeout = 30000")
+        con.executescript(_DDL_PROPUESTA_COSTEO)
+        con.execute("BEGIN IMMEDIATE")
+        existente = con.execute(
+            "SELECT id, estado_costeo FROM propuesta_costeo "
+            "WHERE borrador_codigo = ? AND payload_hash = ?",
+            (codigo, payload_hash),
+        ).fetchone()
+        if existente is not None:
+            con.execute("COMMIT")
+            return {
+                "borrador_codigo": codigo,
+                "clave_concepto": clave,
+                "estado_costeo": str(existente["estado_costeo"]),
+                "payload_hash": payload_hash,
+                "duplicado": True,
+                "db": str(db_path),
+                "id": int(existente["id"]),
+                "advertencias": advertencias,
+            }
+        cur = con.execute(
+            """
+            INSERT INTO propuesta_costeo (
+                borrador_codigo, clave_concepto, accion, estado_costeo,
+                aprobado_por_lab, payload_json, payload_hash,
+                creado_en, actualizado_en, notas
+            ) VALUES (?, ?, 'alta_apu', 'pendiente', ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                codigo, clave, actor, payload_json, payload_hash,
+                ahora, ahora, str(notas or ""),
+            ),
+        )
+        row_id = int(cur.lastrowid)
+        con.execute("COMMIT")
+    except sqlite3.IntegrityError:
+        # Carrera con otra inserción idéntica: devolver la fila existente
+        try:
+            con.execute("ROLLBACK")
+        except Exception:
+            pass
+        row = con.execute(
+            "SELECT id, estado_costeo FROM propuesta_costeo "
+            "WHERE borrador_codigo = ? AND payload_hash = ?",
+            (codigo, payload_hash),
+        ).fetchone()
+        if row:
+            return {
+                "borrador_codigo": codigo,
+                "clave_concepto": clave,
+                "estado_costeo": str(row["estado_costeo"]),
+                "payload_hash": payload_hash,
+                "duplicado": True,
+                "db": str(db_path),
+                "id": int(row["id"]),
+                "advertencias": advertencias,
+            }
+        raise ErrorServicio("staging_error", "No se pudo registrar la propuesta en staging", exit_code=1)
+    except ErrorServicio:
+        try:
+            con.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
+    except Exception as exc:
+        try:
+            con.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise ErrorServicio("staging_error", f"No se pudo registrar la propuesta en staging: {exc}", exit_code=1)
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
+    return {
+        "borrador_codigo": codigo,
+        "clave_concepto": clave,
+        "estado_costeo": "pendiente",
+        "payload_hash": payload_hash,
+        "duplicado": False,
+        "db": str(db_path),
+        "id": row_id,
+        "advertencias": advertencias,
+    }
 
 
 def promover(

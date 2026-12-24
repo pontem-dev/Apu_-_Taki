@@ -495,7 +495,7 @@ Si falla: `ok=false`, `data=null` y `errores=[{"codigo": "...", "mensaje": "..."
 | `4` | Error del LLM o conexión con el proveedor |
 | `5` | No encontrado (borrador, archivo) |
 
-Códigos de error principales: `entrada_invalida`, `sin_api_key`, `no_encontrado`, `validacion`, `guardrail`, `llm_error`, `estado_invalido`, `confirmacion_requerida`, `exportacion`, `promocion`, `error_interno`, `io_error`.
+Códigos de error principales: `entrada_invalida`, `sin_api_key`, `no_encontrado`, `validacion`, `guardrail`, `llm_error`, `estado_invalido`, `confirmacion_requerida`, `exportacion`, `promocion`, `staging_no_configurado`, `staging_prohibido`, `staging_error`, `error_interno`, `io_error`.
 
 ### 16.4 Comandos disponibles
 
@@ -517,11 +517,12 @@ Códigos de error principales: `entrada_invalida`, `sin_api_key`, `no_encontrado
 | `rechazar` | `--borrador`, `--motivo`, `--actor` | `estado=rechazado` |
 | `exportar-excel` | `--borrador`, `--salida` opcional | `archivo` `.xlsx` |
 | `importar-excel` | `--borrador`, `--archivo`, `--revisado-por` | Resumen de deltas importados |
-| `promover` | `--borrador`, `--aprobado-por`, **`--confirmar`** (obligatorio) | Resultado de promoción a `costos_canonico.db` y advertencias |
+| `promover-staging` | `--borrador`, `--aprobado-por`, `--staging-db` opcional o env `PONTEM_STAGING_DB`, `--request-file`/`--response-file` | Registra propuesta en `costos_staging.db` (Fase 2, idempotente); **nunca** toca `costos_canonico.db` |
+| `promover` | `--borrador`, `--aprobado-por`, **`--confirmar`** (obligatorio) | Legacy / uso interno del lab: promoción directa a `costos_canonico.db` |
 
 ### 16.5 Request/response por archivo (VBS / Excel / automatizaciones)
 
-Comandos estructurados (`crear-manual`, `editar-componentes`, `agregar-componentes`, `crear-insumo-faltante`):
+Comandos estructurados (`crear-manual`, `editar-componentes`, `agregar-componentes`, `crear-insumo-faltante`, `promover-staging`):
 
 ```powershell
 apu_headless.bat crear-manual --request-file req.json --response-file resp.json
@@ -563,7 +564,8 @@ Ejemplo de request para `crear-manual`:
 5. `validar --borrador BR-...`.
 6. `aprobar --borrador BR-... --revisado-por USUARIO --aprobado-por USUARIO`.
 7. `exportar-excel` si se requiere archivo.
-8. Solo con confirmación humana: `promover --borrador BR-... --confirmar`.
+8. Enviar a la bandeja de staging SQL (Fase 2): `promover-staging --borrador BR-... --aprobado-por USUARIO --staging-db C:\Pontem_dev\costeo\costos_staging.db` (nunca escribe en `costos_canonico.db`).
+9. La promoción directa a producción (`promover --borrador BR-... --confirmar`) queda separada como legacy / uso interno controlado del lab.
 
 Ejemplo de integración Python/PySide6:
 
@@ -582,7 +584,8 @@ resp = json.loads(proc.stdout)
 
 - **Local:** sin HTTP/HTTPS propio ni publicación; solo proceso local + SQLite + API del LLM configurada.
 - **Sin precios para el LLM:** las respuestas de `generar`/`normalizar`/`obtener` no exponen costos unitarios; los precios viven en `costos_canonico.db` y se consultan con las vistas de costeo.
-- **Promoción controlada:** `promover` exige `--confirmar`; no automatizar desde el front sin confirmación humana.
+- **Staging (Fase 2):** `promover-staging` solo escribe en `costos_staging.db`, exige borrador `aprobado` y es idempotente por `(borrador_codigo, payload_hash)`; rechaza `costos_canonico.db`, `PONTEM_COSTOS_DB` y la canónica del lab.
+- **Promoción directa:** `promover --confirmar` es legacy / solo uso interno del lab; no automatizar desde el front sin confirmación humana.
 - **Versionado:** cada respuesta incluye `schema_version` (`1.0` actual).
 - **Detalle completo** (request JSON de todos los comandos, ejemplos, manejo de errores): [`docs/CONTRATO_CLI_APU.md`](docs/CONTRATO_CLI_APU.md).
 
