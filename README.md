@@ -405,7 +405,7 @@ python -m streamlit run apps\laboratorio_app.py
 - **Apu (foco principal)**: generar borradores desde lenguaje natural, revisar matriz de componentes, supuestos/alertas, insumos pendientes (`/resolver`), validación de guardrails, aprobar/rechazar, bitácora/diff, exportar/importar Excel y promoción controlada con confirmación explícita. Incluye pestaña de consulta de catálogo sin precios y **Captura manual**: escribes insumos en texto libre (`0.5 m3 concreto f'c=250`), el sistema los normaliza contra insumos/cuadrillas/equipos/APUs/AUX y puedes crear un borrador manual o agregarlos a un borrador existente.
 - **Flujo de revisión asistida en Apu**: Apu intenta y presenta el borrador; en «Editar y normalizar» ves las fallas detectadas, puedes editar la matriz directamente, pedir a Apu que normalice un componente contra el catálogo y, si no existe el insumo, crearlo en la cola pendiente (`id_temporal`) y asignarlo al componente.
 - **Tako**: cuantificación de takeoffs desde el prompt del especialista.
-- **Lain**: módulo DXF registrado (`docs/prompt_lain.md`); interfaz de generación en preparación.
+- **Lain**: generación de **esquemas y detalles técnicos DXF** desde prompts. Lain devuelve código Python `ezdxf` validado, lo ejecuta localmente y entrega el `.dxf` (R2010, mm 1:1, capas ISO 13567) con vista previa SVG, resumen de capas/entidades/bbox y descarga del código fuente y del DXF. Usa `docs/prompt_lain.md` y el paquete `src/lain/`.
 
 ## 16. Contrato CLI local para otros repos (`apu_headless`)
 
@@ -551,6 +551,38 @@ resp = json.loads(proc.stdout)
 - **Promoción controlada:** `promover` exige `--confirmar`; no automatizar desde el front sin confirmación humana.
 - **Versionado:** cada respuesta incluye `schema_version` (`1.0` actual).
 - **Detalle completo** (request JSON de todos los comandos, ejemplos, manejo de errores): [`docs/CONTRATO_CLI_APU.md`](docs/CONTRATO_CLI_APU.md).
+
+## 17. Lain — esquemas y detalles técnicos DXF
+
+Lain recibe un prompt describiendo un esquema o detalle constructivo (por ejemplo, un detalle de anclaje a muro con ménsula, charola, cables y tubería CPVC) y:
+
+1. Genera un **script Python con `ezdxf`** (R2010, unidades mm 1:1, capas ISO 13567, textos y directrices en español).
+2. Lo **valida con AST** (solo imports `ezdxf`, `random`, `math`; sin `os`, `open`, `eval`, rutas en `saveas`, etc.).
+3. Lo **ejecuta** en un directorio temporal con timeout.
+4. Verifica el DXF con `ezdxf` (capas, entidades, bounding box, unidades).
+5. Guarda `.dxf` + `.py` en `data/dxf/` sin sobrescribir y devuelve resumen + vista previa SVG opcional.
+
+### 17.1 Desde el front end
+
+```powershell
+python -m streamlit run apps\laboratorio_app.py
+```
+
+Cambia a **Lain**, escribe o carga el prompt de ejemplo y pulsa **Generar esquema DXF**. Verás vista previa, código Python, resumen técnico y botones de descarga DXF/PY.
+
+### 17.2 CLI local JSON (`lain_headless`)
+
+```powershell
+python -m src.lain_headless info
+python -m src.lain_headless generar --prompt "detalle en corte de muro de concreto con ménsula y charola 66x100"
+python -m src.lain_headless generar --prompt-file prompt.txt --nombre detalle_charofil --incluir-svg
+python -m src.lain_headless validar --archivo data\dxf\detalle_charofil.dxf
+```
+
+Wrapper Windows: `lain_headless.bat`.  
+Contrato completo (envelope JSON, códigos de salida, seguridad AST, integración): [`docs/CONTRATO_CLI_LAIN.md`](docs/CONTRATO_CLI_LAIN.md).
+
+Ejemplo generado y validado localmente: `data\dxf\detalle_charofil_cpvc.dxf` (135 entidades, 11 capas, R2010/mm) y su fuente `data\dxf\detalle_charofil_cpvc.py`.
 
 ---
 

@@ -33,6 +33,8 @@ from src.apu_builder import ApuBuilder
 from src.apu_cli import cargar_config
 from src.apu_excel import exportar_borrador_a_excel, importar_excel_revisado
 from src import apu_manual
+from src.lain import service as lain_service
+from src.lain.executor import ErrorLain
 from src.apu_tools import HerramientasApu
 from src.apu_models import BuscarInsumoArgs
 from src.apu_guardrails import GuardrailViolation
@@ -1270,26 +1272,151 @@ def render_tako() -> None:
 # ===========================================================================
 # LAIN
 # ===========================================================================
+LAIN_PROMPT_EJEMPLO = (
+    "Esquema en corte de detalle de anclaje a muro de concreto: muro de concreto de 60 mm de espesor "
+    "y 320 mm de alto con líneas de corte superior/inferior y achurado esquemático de concreto; "
+    "ménsula automática de 100 mm (Charofil MG-60-251) anclada al muro con taquete expansivo; "
+    "charola tipo malla 66x100 mm (Charofil MG-50-231GAC) sobre la ménsula con separador central "
+    "de 66 mm (Charofil MG-51-213GAC); dentro de la charola, cable uso rudo 1/2\" (circuito contactos) "
+    "a la izquierda y tubo flexible 1/2\" (respaldo generador) a la derecha; abajo, tramo independiente "
+    "de unicanal GAC con tubo CPVC Céd. 80 de 1/2\" (OD 21.3 mm) y abrazadera; etiquetas con directrices "
+    "en español, título 'DETALLE EN CORTE: CHAROLA CHAROFIL 66x100 + CPVC CED. 80', escala 1:1 mm y "
+    "capas ISO 13567."
+)
+
+
 def render_lain() -> None:
-    st.header("Lain · Generación de DXF a partir de prompts")
-    st.caption("Especialista en dibujo técnico y generación de planos DXF dentro del laboratorio.")
+    st.header("Lain · Esquemas y detalles técnicos DXF")
+    st.caption(
+        "Genera esquemas/detalles constructivos con ezdxf a partir de un prompt, "
+        "valida y ejecuta el código Python localmente, y entrega el archivo DXF y su vista previa."
+    )
+    info = lain_service.info_lain()
+    if not info.get("llm_configurado"):
+        st.warning("Falta `PONTEM_API_KEY` en `.secrets/.env` para generar esquemas con Lain.")
     with st.container(border=True):
-        st.markdown("#### Estado del módulo")
-        st.info(
-            "El asistente Lain ya está registrado en el equipo con su contrato y reglas en "
-            "`docs/prompt_lain.md`. La generación automática de archivos DXF desde el front end "
-            "está en preparación; mientras tanto puedes revisar su contrato y alcance."
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Rol", "Esquemas DXF")
+        c2.metric("Unidades", "mm · 1:1")
+        c3.metric("Formato", "R2010")
+        c4.metric("ezdxf", info.get("ezdxf") or "N/D")
+        st.caption(
+            "Salida: código Python fuente guardado en `data/dxf/*.py`, DXF validado y resumen de "
+            "capas/entidades/bbox. Capas ISO 13567. Sin precios ni costos."
         )
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Rol", "DXF desde prompts")
-        c2.metric("Unidades", "m (por defecto)")
-        c3.metric("Costo/precio", "Prohibido")
-        st.markdown("##### Capacidades previstas")
-        st.markdown(
-            "- Capas estándar: `MUROS`, `PUERTAS`, `VENTANAS`, `MOBILIARIO`, `COTAS`, `TEXTOS`, `EJES`, `SIMBOLOGIA`, `AUXILIARES`.\n"
-            "- Geometría con `LINE`, `LWPOLYLINE`, `CIRCLE`, `ARC`, `HATCH`, `TEXT`, `DIMENSION` y bloques `BLOCK/INSERT`.\n"
-            "- Resumen verificable: capas, entidades, unidades, bounding box y alertas de revisión."
+
+    col_ej, _ = st.columns([1, 3])
+    if col_ej.button("Cargar prompt de ejemplo (detalle Charofil)", icon=":material/description:", key="lain_cargar_ejemplo"):
+        st.session_state["lain_prompt_text"] = LAIN_PROMPT_EJEMPLO
+        st.rerun()
+
+    prompt_lain = st.text_area(
+        "Prompt del esquema o detalle técnico",
+        height=190,
+        placeholder=LAIN_PROMPT_EJEMPLO,
+        key="lain_prompt_text",
+        help="Describe los elementos, materiales, medidas generales, textos y capas del detalle.",
+    )
+    c_nom, c_btn = st.columns([2, 1])
+    nombre_lain = c_nom.text_input(
+        "Nombre base del archivo (opcional)",
+        key="lain_nombre",
+        help="Si lo dejas vacío se deriva del prompt. Se guarda en data/dxf/ sin sobrescribir.",
+    )
+    generar_lain = c_btn.button(
+        "Generar esquema DXF",
+        type="primary",
+        icon=":material/architecture:",
+        disabled=not info.get("llm_configurado"),
+        width="stretch",
+    )
+
+    if generar_lain:
+        if not prompt_lain or len(prompt_lain.strip()) < 8:
+            st.error("Describe el esquema técnico a generar.")
+        else:
+            try:
+                with st.status("Lain está generando, validando y ejecutando el esquema...", expanded=True) as status:
+                    st.write("Generando código Python ezdxf y ejecutándolo en directorio temporal...")
+                    res = lain_service.generar_esquema(
+                        prompt=prompt_lain.strip(),
+                        nombre=(nombre_lain.strip() or None),
+                        incluir_svg=True,
+                    )
+                    st.write(
+                        f"DXF generado: {res['archivo_dxf']} · "
+                        f"{res['total_entidades']} entidades · {len(res['capas'])} capas"
+                    )
+                    status.update(label="Esquema DXF generado y validado", state="complete", expanded=False)
+                st.session_state["lain_resultado"] = res
+            except ErrorLain as exc:
+                st.error(f"Lain no pudo generar el esquema: {exc.mensaje}")
+                if exc.detalle:
+                    with st.expander("Detalle del error"):
+                        st.code(json.dumps(exc.detalle, ensure_ascii=False, indent=2), language="json")
+            except Exception as exc:
+                st.error(f"Error inesperado de Lain: {exc}")
+
+    resultado = st.session_state.get("lain_resultado")
+    if resultado:
+        st.divider()
+        st.subheader("Esquema generado")
+        m1, m2, m3, m4, m5 = st.columns(5)
+        m1.metric("Entidades", resultado.get("total_entidades", 0))
+        m2.metric("Capas", len(resultado.get("capas") or []))
+        m3.metric("Unidades", resultado.get("unidades") or "—")
+        bbox = resultado.get("bbox") or {}
+        m4.metric(
+            "Ancho × Alto (mm)",
+            f"{(bbox.get('xmax', 0) - bbox.get('xmin', 0)):.0f} × {(bbox.get('ymax', 0) - bbox.get('ymin', 0)):.0f}"
+            if bbox else "—",
         )
+        m5.metric("Intentos", resultado.get("intentos", 1))
+
+        archivo_dxf = Path(resultado["archivo_dxf"])
+        archivo_py = Path(resultado["archivo_python"])
+        st.success(f"DXF validado: `{archivo_dxf}`")
+        d1, d2 = st.columns(2)
+        if archivo_dxf.exists():
+            d1.download_button(
+                "Descargar DXF",
+                data=archivo_dxf.read_bytes(),
+                file_name=archivo_dxf.name,
+                mime="application/dxf",
+                icon=":material/download:",
+                width="stretch",
+            )
+        if archivo_py.exists():
+            d2.download_button(
+                "Descargar código Python (ezdxf)",
+                data=archivo_py.read_bytes(),
+                file_name=archivo_py.name,
+                mime="text/x-python",
+                icon=":material/code:",
+                width="stretch",
+            )
+
+        t_prev, t_code, t_meta = st.tabs(["Vista previa", "Código Python ezdxf", "Resumen técnico"])
+        with t_prev:
+            if resultado.get("svg"):
+                st.html(resultado["svg"])
+            else:
+                st.info("Vista previa SVG no disponible para este DXF; descarga el archivo para abrirlo en CAD.")
+        with t_code:
+            st.code(resultado.get("codigo_python") or "", language="python")
+        with t_meta:
+            entidades_df = pd.DataFrame(
+                [{"Tipo de entidad": k, "Cantidad": v} for k, v in (resultado.get("entidades_por_tipo") or {}).items()]
+            )
+            if not entidades_df.empty:
+                st.dataframe(entidades_df, hide_index=True, width="stretch", alt="Conteo de entidades del DXF generado")
+            st.markdown("**Capas:** " + ", ".join(f"`{c}`" for c in (resultado.get("capas") or [])))
+            if bbox:
+                st.json({"unidades": resultado.get("unidades"), "bbox": bbox, "dxf_version": resultado.get("dxf_version")})
+            if resultado.get("stdout"):
+                with st.expander("Salida del script"):
+                    st.code(resultado["stdout"])
+
     ruta_prompt = RAIZ / "docs" / "prompt_lain.md"
     if ruta_prompt.exists():
         with st.expander("Ver prompt base de Lain"):

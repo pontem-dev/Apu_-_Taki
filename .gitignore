@@ -29,6 +29,7 @@ venv/
 # Historial del CLI
 data/.historial_cli
 data/borradores/
+data/dxf/
 
 # IDE
 .vscode/

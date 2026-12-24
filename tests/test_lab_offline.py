@@ -1165,6 +1165,139 @@ class CanceleriaTestCase(unittest.TestCase):
         self.assertEqual(len(at.warning), 0, [w.value for w in at.warning])
 
 
+class LainTestCase(unittest.TestCase):
+    """Lain: esquemas DXF desde prompts (ezdxf), ejecución y verificación."""
+
+    _CODE_TEST = '''
+import random
+import ezdxf
+
+doc = ezdxf.new("R2010")
+doc.units = ezdxf.units.MM
+msp = doc.modelspace()
+doc.layers.add(name="A-WALL-CONC", color=8)
+doc.layers.add(name="G-ANNO-TEXT", color=7)
+msp.add_lwpolyline([(0, 0), (60, 0), (60, 320), (0, 320)], close=True,
+                   dxfattribs={"layer": "A-WALL-CONC"})
+msp.add_circle((100, 100), 10, dxfattribs={"layer": "A-WALL-CONC"})
+msp.add_text("DETALLE DE PRUEBA",
+             dxfattribs={"layer": "G-ANNO-TEXT", "height": 6, "insert": (10, -20)})
+out_file = "detalle_prueba.dxf"
+doc.saveas(out_file)
+print("ok")
+'''
+
+    def test_extraer_y_validar_codigo(self) -> None:
+        from src.lain.executor import extraer_codigo_python, validar_codigo_python
+
+        respuesta = "Aquí está el script:\n```python\nimport ezdxf\n" + self._CODE_TEST + "\n```\nListo."
+        codigo = extraer_codigo_python(respuesta)
+        self.assertIn("import ezdxf", codigo)
+        self.assertNotIn("```", codigo)
+        self.assertEqual(validar_codigo_python(codigo), [])
+        self.assertEqual(validar_codigo_python(self._CODE_TEST), [])
+        # Rechazos de seguridad
+        self.assertTrue(validar_codigo_python("import os\ndoc.saveas('a.dxf')"))
+        self.assertTrue(validar_codigo_python("import ezdxf\ndoc = ezdxf.new('R2010')\ndoc.saveas('a.dxf')\nopen('x','w')"))
+        self.assertTrue(validar_codigo_python("import ezdxf\ndoc = ezdxf.new('R2010')\ndoc.saveas('..\\\\x.dxf')"))
+        self.assertTrue(validar_codigo_python("import ezdxf\ndoc = ezdxf.new('R2010')"))
+        with self.assertRaises(Exception):
+            extraer_codigo_python("")
+
+    def test_ejecutar_codigo_genera_dxf_y_svg(self) -> None:
+        import shutil
+        from src.lain.executor import ejecutar_codigo_dxf
+
+        res = ejecutar_codigo_dxf(self._CODE_TEST, incluir_svg=True)
+        try:
+            self.assertTrue(res["ok"])
+            meta = res["metadata"]
+            self.assertEqual(meta["unidades"], "mm")
+            self.assertEqual(meta["dxf_version"], "AC1024")
+            self.assertIn("A-WALL-CONC", meta["capas"])
+            self.assertIn("G-ANNO-TEXT", meta["capas"])
+            self.assertEqual(meta["entidades_por_tipo"].get("LWPOLYLINE"), 1)
+            self.assertEqual(meta["entidades_por_tipo"].get("CIRCLE"), 1)
+            self.assertEqual(meta["total_entidades"], 3)
+            self.assertIsNotNone(meta["bbox"])
+            self.assertTrue((res.get("svg") or "").startswith("<svg"))
+        finally:
+            shutil.rmtree(res["temp_dir"], ignore_errors=True)
+
+    def test_servicio_generar_esquema_con_llm_mock(self) -> None:
+        import tempfile
+        from unittest.mock import patch
+        from src.lain.service import generar_esquema
+
+        tmp = Path(tempfile.mkdtemp(prefix="lain_svc_"))
+        try:
+            salida = tmp / "detalle_mock.dxf"
+            with patch("src.lain.service._llamar_llm", return_value="```python\n" + self._CODE_TEST + "\n```") as mock_llm:
+                res = generar_esquema("detalle de prueba mock", salida=str(salida), incluir_svg=True)
+            self.assertEqual(mock_llm.call_count, 1)
+            self.assertTrue(res["ok"])
+            self.assertTrue(Path(res["archivo_dxf"]).exists())
+            self.assertTrue(Path(res["archivo_python"]).exists())
+            self.assertIn("LWPOLYLINE", res["entidades_por_tipo"])
+            self.assertIn("A-WALL-CONC", res["capas"])
+            self.assertTrue((res.get("svg") or "").startswith("<svg"))
+            self.assertEqual(res["unidades"], "mm")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_servicio_reintenta_si_codigo_falla(self) -> None:
+        import tempfile
+        from unittest.mock import patch
+        from src.lain.service import generar_esquema
+
+        malo = "```python\nimport os\ndoc.saveas('x.dxf')\n```"
+        bueno = "```python\n" + self._CODE_TEST + "\n```"
+        tmp = Path(tempfile.mkdtemp(prefix="lain_retry_"))
+        try:
+            with patch("src.lain.service._llamar_llm", side_effect=[malo, bueno]) as mock_llm:
+                res = generar_esquema("detalle con reintento", salida=str(tmp / "ok.dxf"))
+            self.assertEqual(mock_llm.call_count, 2)
+            self.assertEqual(res["intentos"], 2)
+            self.assertTrue(Path(res["archivo_dxf"]).exists())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_lain_headless_info_y_validar(self) -> None:
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+        from src.lain.executor import ejecutar_codigo_dxf
+
+        p_info = subprocess.run(
+            [sys.executable, str(LAB_DIR / "src" / "lain_headless.py"), "info"],
+            cwd=str(LAB_DIR), capture_output=True, text=True, encoding="utf-8", timeout=60,
+        )
+        self.assertEqual(p_info.returncode, 0, p_info.stderr)
+        out = json.loads(p_info.stdout)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["comando"], "info")
+        self.assertIn("directorio_dxf", out["data"])
+
+        res = ejecutar_codigo_dxf(self._CODE_TEST)
+        tmp = Path(tempfile.mkdtemp(prefix="lain_cli_"))
+        try:
+            dxf = tmp / "detalle.dxf"
+            shutil.copy2(res["temp_dxf"], dxf)
+            p_val = subprocess.run(
+                [sys.executable, str(LAB_DIR / "src" / "lain_headless.py"), "validar", "--archivo", str(dxf)],
+                cwd=str(LAB_DIR), capture_output=True, text=True, encoding="utf-8", timeout=60,
+            )
+            self.assertEqual(p_val.returncode, 0, p_val.stderr)
+            out_val = json.loads(p_val.stdout)
+            self.assertTrue(out_val["ok"])
+            self.assertEqual(out_val["data"]["unidades"], "mm")
+            self.assertEqual(out_val["data"]["total_entidades"], 3)
+        finally:
+            shutil.rmtree(res["temp_dir"], ignore_errors=True)
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class HeadlessContratoTestCase(unittest.TestCase):
     """Contrato CLI local (docs/CONTRATO_CLI_APU.md) para otros repos."""
 
