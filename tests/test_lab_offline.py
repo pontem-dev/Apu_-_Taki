@@ -1165,5 +1165,188 @@ class CanceleriaTestCase(unittest.TestCase):
         self.assertEqual(len(at.warning), 0, [w.value for w in at.warning])
 
 
+class HeadlessContratoTestCase(unittest.TestCase):
+    """Contrato CLI local (docs/CONTRATO_CLI_APU.md) para otros repos."""
+
+    def _run_cli(self, *args: str, timeout: int = 60):
+        import subprocess
+        import sys
+
+        proc = subprocess.run(
+            [sys.executable, str(LAB_DIR / "src" / "apu_headless.py"), *args],
+            cwd=str(LAB_DIR),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=timeout,
+        )
+        payload = json.loads(proc.stdout)
+        return proc, payload
+
+    def test_info_normalizar_y_error_en_stdout_json(self) -> None:
+        proc, payload = self._run_cli("info")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(payload["schema_version"], "1.0")
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["comando"], "info")
+        self.assertNotIn("PONTEM_API_KEY", proc.stdout)
+        self.assertIn("canonico_lab", payload["data"]["rutas"])
+
+        proc, payload = self._run_cli(
+            "normalizar", "--texto", "demolicion firme concreto 8 cm", "--limite", "3"
+        )
+        self.assertEqual(proc.returncode, 0)
+        self.assertTrue(payload["ok"])
+        candidatos = payload["data"]["candidatos"]
+        self.assertTrue(candidatos)
+        for c in candidatos:
+            for prohibido in ("precio", "costo", "importe", "salario"):
+                self.assertFalse(any(prohibido in k.lower() for k in c.keys()))
+
+        proc, payload = self._run_cli("normalizar-lineas", "--texto", "0.5 m3 concreto f'c=250\n2 jor cuadrilla albañil")
+        self.assertEqual(proc.returncode, 0)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["data"]["total"], 2)
+        self.assertGreater(len(payload["data"]["lineas"][0]["candidatos"]), 0)
+
+        proc, payload = self._run_cli("obtener", "--borrador", "NO-EXISTE-9999")
+        self.assertEqual(proc.returncode, 5)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["exit_code"], 5)
+        self.assertEqual(payload["errores"][0]["codigo"], "no_encontrado")
+        self.assertIsNone(payload["data"])
+
+    def test_response_file_identico_a_stdout(self) -> None:
+        import tempfile
+        import contextlib
+        import io
+        from src import apu_headless
+
+        tmp = Path(tempfile.mkdtemp(prefix="apu_contract_"))
+        try:
+            ruta = tmp / "resp.json"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = apu_headless.main(["info", "--response-file", str(ruta)])
+            self.assertEqual(rc, 0)
+            stdout_json = json.loads(buf.getvalue())
+            file_json = json.loads(ruta.read_text(encoding="utf-8"))
+            self.assertEqual(stdout_json, file_json)
+            self.assertEqual(file_json["comando"], "info")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+# Pruebas de mutación del contrato CLI sobre la BD temporal del laboratorio
+def _test_headless_mutaciones(self) -> None:
+    import contextlib
+    import io
+    import sys
+    from src import apu_headless
+
+    tmp = Path(tempfile.mkdtemp(prefix="apu_contract_mut_"))
+    try:
+        comp = self._comp_material(0, 1.0)
+        req = {
+            "concepto": "Prueba contrato CLI",
+            "unidad": "m2",
+            "clave_concepto": "PRE-9100",
+            "componentes": [comp],
+        }
+
+        def run(*args: str):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = apu_headless.main(list(args))
+            return rc, json.loads(buf.getvalue())
+
+        rc, out = run("crear-manual", "--request-json", json.dumps(req))
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out["ok"])
+        codigo = out["data"]["borrador_codigo"]
+
+        rc, out = run("obtener", "--borrador", codigo)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["data"]["borrador_codigo"], codigo)
+        self.assertIn("payload", out["data"])
+
+        rc, out = run("validar", "--borrador", codigo)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("valido", out["data"])
+        self.assertIn("pre_promocion", out["data"])
+
+        # Crear insumo faltante y asignarlo por edición de componentes
+        rc, out = run(
+            "crear-insumo-faltante",
+            "--request-json",
+            json.dumps({
+                "descripcion": "Insumo nuevo contrato CLI",
+                "unidad": "pza",
+                "tipo": "material",
+                "borrador_codigo": codigo,
+            }),
+        )
+        self.assertEqual(rc, 0, out)
+        id_temp = out["data"]["id_temporal"]
+        self.assertTrue(id_temp.startswith("tmp-"))
+        comps = [dict(comp), {
+            "tipo": "material",
+            "clave": None,
+            "id_temporal": id_temp,
+            "descripcion": "Insumo nuevo contrato CLI",
+            "unidad": "pza",
+            "modo_cantidad": "cantidad",
+            "cantidad": 1.0,
+            "factor_desperdicio": 0.0,
+            "confianza": 0.7,
+        }]
+        rc, out = run(
+            "editar-componentes",
+            "--request-json",
+            json.dumps({"borrador_codigo": codigo, "componentes": comps}),
+        )
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out["data"]["componentes"], 2)
+
+        # Promover sin --confirmar debe rechazarse sin tocar producción
+        rc, out = run("promover", "--borrador", codigo)
+        self.assertEqual(rc, 2)
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["errores"][0]["codigo"], "confirmacion_requerida")
+
+        # Exportar Excel (archivo temporal) y rechazar
+        salida = tmp / "borrador.xlsx"
+        rc, out = run("exportar-excel", "--borrador", codigo, "--salida", str(salida))
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(salida.exists())
+        rc, out = run("rechazar", "--borrador", codigo, "--motivo", "prueba")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out["data"]["estado"], "rechazado")
+    finally:
+        # limpiar draft temporal y espejo
+        try:
+            borradores = repo.listar_borradores()
+            for b in borradores:
+                if b.get("clave_concepto") == "PRE-9100":
+                    row = repo.obtener_borrador_por_codigo(b["borrador_codigo"])
+                    if row:
+                        con = repo.conectar_laboratorio()
+                        try:
+                            for tabla in ("evento_bitacora", "apu_correccion", "insumo_pendiente", "llm_bitacora"):
+                                con.execute(f"DELETE FROM {tabla} WHERE borrador_id=?", (row["id"],))
+                            con.execute("DELETE FROM apu_borrador WHERE id=?", (row["id"],))
+                            con.commit()
+                        finally:
+                            con.close()
+                        espejo = LAB_DIR / "data" / "borradores" / f"{b['borrador_codigo']}.json"
+                        espejo.unlink(missing_ok=True)
+        except Exception:
+            pass
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+LabTestCase.test_headless_contrato_mutaciones = _test_headless_mutaciones
+
+
 if __name__ == "__main__":
     unittest.main()

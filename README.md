@@ -407,6 +407,23 @@ python -m streamlit run apps\laboratorio_app.py
 - **Tako**: cuantificación de takeoffs desde el prompt del especialista.
 - **Lain**: módulo DXF registrado (`docs/prompt_lain.md`); interfaz de generación en preparación.
 
+## 16. Contrato CLI local para otros repos (`apu_headless`)
+
+Entrada machine-readable local (sin Streamlit, sin servidor/HTTPS) para `presupuestos`, `Presupuestos-excel`, `presupuestos-vbs` u otros front ends:
+
+```powershell
+python -m src.apu_headless info
+python -m src.apu_headless generar --concepto "muro de block 15 cm" --unidad m2
+python -m src.apu_headless normalizar --texto "0.5 m3 concreto f'c=250"
+python -m src.apu_headless obtener --borrador BR-a288931c
+python -m src.apu_headless crear-manual --request-file req.json --response-file resp.json
+```
+
+- stdout = un único JSON UTF-8 (`schema_version`, `comando`, `ok`, `exit_code`, `data`, `errores`, `advertencias`); stderr = progreso/diagnóstico.
+- Wrapper para Windows: `apu_headless.bat`.
+- Contrato completo, códigos de salida, request JSON, flujos e integración: [`docs/CONTRATO_CLI_APU.md`](docs/CONTRATO_CLI_APU.md).
+- `promover` exige `--confirmar` explícito; las respuestas de generación/normalización no exponen precios.
+
 ---
 
 *Repositorio laboratorio de APU — PONTEM · C:\Pontem_dev\PU_LAB · 2026-12-23*
