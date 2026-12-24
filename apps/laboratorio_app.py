@@ -15,6 +15,7 @@ Ejecutar:
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import sys
 import tempfile
@@ -32,6 +33,7 @@ from src import apu_repository as repo
 from src.apu_builder import ApuBuilder
 from src.apu_cli import cargar_config
 from src.apu_excel import exportar_borrador_a_excel, importar_excel_revisado
+from src.apu_service import ErrorServicio, promover_staging
 from src import apu_manual
 from src.lain import service as lain_service
 from src.lain.executor import ErrorLain
@@ -224,6 +226,34 @@ def _fecha_corta(valor: Any) -> str:
     return str(valor or "")[:19].replace("T", " ")
 
 
+def _leer_propuestas_staging(ruta_db: str) -> list[dict[str, Any]]:
+    """Lee (solo lectura) las propuestas registradas en costos_staging.db para mostrarlas en el lab."""
+    if not ruta_db or not str(ruta_db).strip():
+        return []
+    ruta = Path(str(ruta_db).strip()).expanduser()
+    if not ruta.is_file():
+        return []
+    try:
+        con = sqlite3.connect(f"file:{ruta.as_posix()}?mode=ro", uri=True, timeout=5)
+        con.row_factory = sqlite3.Row
+        try:
+            existe = con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='propuesta_costeo'"
+            ).fetchone()
+            if not existe:
+                return []
+            filas = con.execute(
+                "SELECT id, borrador_codigo, clave_concepto, accion, estado_costeo, "
+                "aprobado_por_lab, substr(payload_hash, 1, 12) AS payload_hash, "
+                "creado_en, notas FROM propuesta_costeo ORDER BY id DESC LIMIT 50"
+            ).fetchall()
+            return [dict(f) for f in filas]
+        finally:
+            con.close()
+    except Exception:
+        return []
+
+
 # ---------------------------------------------------------------------------
 # Encabezado y selector de asistente
 # ---------------------------------------------------------------------------
@@ -289,7 +319,7 @@ with st.sidebar:
     elif asistente == "Tako":
         st.caption("Tako: cuantificación y takeoffs. Usa el panel principal.")
     else:
-        st.caption("Lain: generación DXF. Módulo registrado; interfaz en preparación.")
+        st.caption("Lain: generación de esquemas DXF. Usa el panel principal.")
 
 
 # ===========================================================================
@@ -1140,10 +1170,125 @@ def render_apu() -> None:
                             st.error(f"No se pudo importar: {exc}")
 
             st.divider()
-            st.markdown("##### Promoción controlada a producción")
+            st.markdown("##### Bandeja de staging SQL (Fase 2 — recomendada)")
             st.caption(
-                "La promoción escribe en `C:\\Pontem_dev\\costeo\\costos_canonico.db`. "
-                "Requiere borrador aprobado y confirmación explícita."
+                "Registra el borrador aprobado como propuesta en `costos_staging.db` para revisión de "
+                "Costeo. Nunca escribe en `costos_canonico.db`; es idempotente por borrador + hash del payload."
+            )
+            if estado != "aprobado":
+                st.info(
+                    f"El borrador está en estado «{_estado_badge(estado)}». "
+                    "Debe estar aprobado para enviarlo a staging."
+                )
+            else:
+                with st.container(border=True):
+                    staging_env = os.environ.get("PONTEM_STAGING_DB", "").strip()
+                    staging_default = staging_env or str(
+                        repo.LAB_DIR / "data" / "staging" / "costos_staging.db"
+                    )
+                    sc1, sc2 = st.columns([1, 2.2])
+                    stg_actor = sc1.text_input(
+                        "Aprobado por (lab / staging)",
+                        value="USUARIO",
+                        key=f"apu_stg_actor_{codigo}",
+                    )
+                    stg_path = sc2.text_input(
+                        "Ruta de costos_staging.db",
+                        value=staging_default,
+                        key=f"apu_stg_db_{codigo}",
+                        help=(
+                            "Toma PONTEM_STAGING_DB si existe; por defecto usa "
+                            "data/staging/costos_staging.db del lab. Nunca puede ser costos_canonico.db."
+                        ),
+                    )
+                    st.caption(
+                        f"Origen de la ruta: "
+                        f"{'variable PONTEM_STAGING_DB' if staging_env else 'valor local de pruebas del lab'}. "
+                        "Para la bandeja real puedes cambiarla a "
+                        "`C:\\Pontem_dev\\costeo\\costos_staging.db`."
+                    )
+                    btn_staging = st.button(
+                        "Enviar a staging SQL",
+                        type="primary",
+                        icon=":material/outbox:",
+                        key=f"apu_stg_btn_{codigo}",
+                    )
+                    if btn_staging:
+                        try:
+                            res_stg = promover_staging(
+                                codigo,
+                                aprobado_por=stg_actor.strip() or "USUARIO",
+                                staging_db=stg_path.strip() or None,
+                            )
+                            st.session_state["apu_stg_result"] = dict(
+                                res_stg, borrador_origen=codigo
+                            )
+                            st.session_state.pop("apu_stg_error", None)
+                        except ErrorServicio as exc:
+                            st.session_state.pop("apu_stg_result", None)
+                            st.session_state["apu_stg_error"] = {
+                                "borrador_origen": codigo,
+                                "codigo": exc.codigo,
+                                "mensaje": exc.mensaje,
+                            }
+                        except Exception as exc:
+                            st.session_state.pop("apu_stg_result", None)
+                            st.session_state["apu_stg_error"] = {
+                                "borrador_origen": codigo,
+                                "codigo": "error_interno",
+                                "mensaje": str(exc),
+                            }
+
+                    stg_res = st.session_state.get("apu_stg_result")
+                    if stg_res and stg_res.get("borrador_origen") == codigo:
+                        if stg_res.get("duplicado"):
+                            st.info(
+                                "La propuesta ya existía en staging (idempotente): "
+                                f"id **{stg_res.get('id')}** · estado `{stg_res.get('estado_costeo')}`."
+                            )
+                        else:
+                            st.success(
+                                "Propuesta registrada en staging: "
+                                f"id **{stg_res.get('id')}** · estado `{stg_res.get('estado_costeo')}`."
+                            )
+                        rm1, rm2, rm3 = st.columns(3)
+                        rm1.metric("ID staging", str(stg_res.get("id")))
+                        rm2.metric("Estado costeo", str(stg_res.get("estado_costeo") or ""))
+                        rm3.metric("Duplicado", "Sí" if stg_res.get("duplicado") else "No")
+                        st.caption(
+                            f"BD staging: `{stg_res.get('db')}` · clave: `{stg_res.get('clave_concepto')}` · "
+                            f"payload_hash: `{str(stg_res.get('payload_hash') or '')[:16]}…`"
+                        )
+                        for adv in stg_res.get("advertencias") or []:
+                            st.warning(adv)
+
+                    stg_err = st.session_state.get("apu_stg_error")
+                    if stg_err and stg_err.get("borrador_origen") == codigo:
+                        st.error(
+                            f"Staging rechazado ({stg_err.get('codigo')}): {stg_err.get('mensaje')}"
+                        )
+
+                    with st.expander("Ver propuestas registradas en esta BD de staging"):
+                        propuestas_stg = _leer_propuestas_staging(stg_path.strip())
+                        if propuestas_stg:
+                            st.dataframe(
+                                pd.DataFrame(propuestas_stg),
+                                width="stretch",
+                                hide_index=True,
+                                alt="Propuestas registradas en costos_staging.db",
+                            )
+                            st.caption(
+                                f"Mostrando {len(propuestas_stg)} propuesta(s) más recientes."
+                            )
+                        else:
+                            st.caption("Sin propuestas registradas todavía o la BD aún no existe.")
+
+            st.divider()
+            st.markdown("##### Promoción directa a producción (legacy — solo uso interno del lab)")
+            st.caption(
+                "Escribe en `C:\\Pontem_dev\\costeo\\costos_canonico.db`. Los demás repos deben usar "
+                "`promover-staging` (bandeja Fase 2); esta acción queda reservada para pruebas internas "
+                "controladas del laboratorio. Requiere borrador aprobado y confirmación explícita."
             )
             if estado != "aprobado":
                 st.info(
@@ -1158,7 +1303,7 @@ def render_apu() -> None:
                         key="apu_prom_confirmar",
                     )
                     if st.button(
-                        "Promover a producción",
+                        "Promover a producción (legacy)",
                         type="primary",
                         icon=":material/publish:",
                         disabled=not confirmar,

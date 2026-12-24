@@ -236,6 +236,8 @@ El efecto de aprendizaje real ocurre cuando los APUs **aprobados** se promueven 
 
 > La promoción es manual/controlada: un revisor confirma y ejecuta el script; nunca se promueve un `borrador_ia` directamente.
 
+> **Fase 2 — bandeja staging SQL:** los borradores `aprobado` se envían primero a `costos_staging.db` (`promover-staging`, tabla `propuesta_costeo`, idempotente por `(borrador_codigo, payload_hash)`). Esa bandeja nunca escribe en `costos_canonico.db`: Costeo revisa e importa desde ahí. La promoción directa `promover --confirmar` queda como ruta legacy / solo uso interno del laboratorio.
+
 ---
 
 ## 7. Estructura del repositorio
@@ -436,7 +438,7 @@ cd C:\Pontem_dev\PU_LAB
 python -m streamlit run apps\laboratorio_app.py
 ```
 
-- **Apu (foco principal)**: generar borradores desde lenguaje natural, revisar matriz de componentes, supuestos/alertas, insumos pendientes (`/resolver`), validación de guardrails, aprobar/rechazar, bitácora/diff, exportar/importar Excel y promoción controlada con confirmación explícita. Incluye pestaña de consulta de catálogo sin precios y **Captura manual**: escribes insumos en texto libre (`0.5 m3 concreto f'c=250`), el sistema los normaliza contra insumos/cuadrillas/equipos/APUs/AUX y puedes crear un borrador manual o agregarlos a un borrador existente.
+- **Apu (foco principal)**: generar borradores desde lenguaje natural, revisar matriz de componentes, supuestos/alertas, insumos pendientes (`/resolver`), validación de guardrails, aprobar/rechazar, bitácora/diff, exportar/importar Excel, **enviar a staging SQL Fase 2** (`costos_staging.db`, idempotente, con vista de propuestas registradas) y promoción directa legacy con confirmación explícita. Incluye pestaña de consulta de catálogo sin precios y **Captura manual**: escribes insumos en texto libre (`0.5 m3 concreto f'c=250`), el sistema los normaliza contra insumos/cuadrillas/equipos/APUs/AUX y puedes crear un borrador manual o agregarlos a un borrador existente.
 - **Flujo de revisión asistida en Apu**: Apu intenta y presenta el borrador; en «Editar y normalizar» ves las fallas detectadas, puedes editar la matriz directamente, pedir a Apu que normalice un componente contra el catálogo y, si no existe el insumo, crearlo en la cola pendiente (`id_temporal`) y asignarlo al componente.
 - **Tako**: cuantificación de takeoffs desde el prompt del especialista.
 - **Lain**: generación de **esquemas y detalles técnicos DXF** desde prompts. Lain devuelve código Python `ezdxf` validado, lo ejecuta localmente y entrega el `.dxf` (R2010, mm 1:1, capas ISO 13567) con vista previa SVG, resumen de capas/entidades/bbox y descarga del código fuente y del DXF. Usa `docs/prompt_lain.md` y el paquete `src/lain/`.
@@ -566,6 +568,8 @@ Ejemplo de request para `crear-manual`:
 7. `exportar-excel` si se requiere archivo.
 8. Enviar a la bandeja de staging SQL (Fase 2): `promover-staging --borrador BR-... --aprobado-por USUARIO --staging-db C:\Pontem_dev\costeo\costos_staging.db` (nunca escribe en `costos_canonico.db`).
 9. La promoción directa a producción (`promover --borrador BR-... --confirmar`) queda separada como legacy / uso interno controlado del lab.
+
+**Front end de pruebas (`apps/laboratorio_app.py`):** con un borrador `aprobado` seleccionado, ve a la pestaña **«Excel y promoción»** del borrador, sección **«Bandeja de staging SQL (Fase 2 — recomendada)»**, ajusta la ruta de `costos_staging.db` (por defecto `PONTEM_STAGING_DB` o `data/staging/costos_staging.db` del lab) y pulsa **«Enviar a staging SQL»**. La UI muestra `id`, `estado_costeo`, `duplicado`, `payload_hash`, advertencias y las propuestas registradas en la BD; los rechazos de guardrail (p. ej. `costos_canonico.db`) se muestran como error.
 
 Ejemplo de integración Python/PySide6:
 

@@ -1054,6 +1054,76 @@ class LabTestCase(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_app_apu_envia_a_staging_sql(self) -> None:
+        from streamlit.testing.v1 import AppTest
+
+        self._crear_borrador("BR-STG-UI", "PRE-UI-1", [self._comp_material(0)])
+        staging = self.tmp / "costos_staging_ui.db"
+        app_path = LAB_DIR / "apps" / "laboratorio_app.py"
+        at = AppTest.from_file(str(app_path), default_timeout=30)
+        at.session_state["apu_codigo_activo"] = "BR-STG-UI"
+        at.run()
+        self.assertFalse(at.exception, at.exception)
+
+        campo_ruta = next(
+            t for t in at.text_input if t.label == "Ruta de costos_staging.db"
+        )
+        campo_ruta.set_value(str(staging))
+        at.run()
+        self.assertFalse(at.exception, at.exception)
+
+        boton = next(b for b in at.button if b.label == "Enviar a staging SQL")
+        boton.click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertTrue(
+            any("Propuesta registrada en staging" in s.value for s in at.success),
+            [s.value for s in at.success],
+        )
+
+        con = sqlite3.connect(str(staging))
+        con.row_factory = sqlite3.Row
+        try:
+            filas = [dict(r) for r in con.execute("SELECT * FROM propuesta_costeo").fetchall()]
+            self.assertEqual(len(filas), 1)
+            self.assertEqual(filas[0]["borrador_codigo"], "BR-STG-UI")
+            self.assertEqual(filas[0]["clave_concepto"], "PRE-UI-1")
+            self.assertEqual(filas[0]["estado_costeo"], "pendiente")
+            self.assertEqual(filas[0]["aprobado_por_lab"], "USUARIO")
+            payload_ui = json.loads(filas[0]["payload_json"])
+            self.assertEqual(payload_ui["clave_concepto"], "PRE-UI-1")
+        finally:
+            con.close()
+
+        # Segunda corrida desde el front end: idempotente
+        boton2 = next(b for b in at.button if b.label == "Enviar a staging SQL")
+        boton2.click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertTrue(
+            any("ya existía en staging" in i.value for i in at.info),
+            [i.value for i in at.info],
+        )
+        con = sqlite3.connect(str(staging))
+        try:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM propuesta_costeo").fetchone()[0], 1)
+        finally:
+            con.close()
+
+        # Guardrail visible en el front end: no permite apuntar a costos_canonico.db
+        canon_ui = self.tmp / "costos_canonico.db"
+        campo_ruta2 = next(
+            t for t in at.text_input if t.label == "Ruta de costos_staging.db"
+        )
+        campo_ruta2.set_value(str(canon_ui))
+        at.run()
+        boton3 = next(b for b in at.button if b.label == "Enviar a staging SQL")
+        boton3.click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertTrue(
+            any("staging_prohibido" in e.value for e in at.error),
+            [e.value for e in at.error],
+        )
+        self.assertFalse(canon_ui.exists())
+
     def test_id_temporal_unico_en_misma_sesion(self) -> None:
         from src.apu_tools import HerramientasApu
         from src.apu_models import ProponerInsumoNuevoArgs
