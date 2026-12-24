@@ -323,6 +323,192 @@ def crear_borrador_manual(
     }
 
 
+def crear_insumo_faltante(
+    descripcion: str,
+    unidad: str,
+    tipo: str = "material",
+    borrador_id: Optional[int] = None,
+    sesion_id: Optional[str] = None,
+    justificacion: Optional[str] = None,
+    actor: str = "USUARIO",
+) -> dict[str, Any]:
+    """Crea un insumo nuevo en la cola pendiente (id_temporal) para un borrador.
+
+    No toca producción ni inventa claves: queda en `insumo_pendiente` para
+    asignarle clave oficial o llevarlo al catálogo cuando corresponda."""
+    if not str(descripcion or "").strip():
+        raise ValueError("La descripción del insumo nuevo es obligatoria")
+    if not str(unidad or "").strip():
+        raise ValueError("La unidad del insumo nuevo es obligatoria")
+    tipos = {"material", "mano_obra", "equipo", "herramienta", "auxiliar"}
+    if tipo not in tipos:
+        raise ValueError(f"Tipo de insumo inválido: {tipo}")
+    sesion = sesion_id or repo.obtener_sesion_actual()
+    id_temporal = repo.generar_id_temporal_pendiente(sesion, 1)
+    repo.registrar_insumo_pendiente(
+        id_temporal=id_temporal,
+        sesion_id=sesion,
+        borrador_id=borrador_id,
+        tipo=tipo,
+        descripcion=str(descripcion).strip(),
+        unidad=str(unidad).strip(),
+        justificacion=justificacion or f"Insumo creado desde captura/normalización manual por {actor}",
+    )
+    if borrador_id:
+        try:
+            repo.registrar_evento(
+                evento="revision",
+                actor=actor,
+                borrador_id=borrador_id,
+                borrador_codigo=None,
+                sesion_id=sesion,
+                detalle={
+                    "insumo_nuevo": id_temporal,
+                    "descripcion": str(descripcion).strip(),
+                    "unidad": str(unidad).strip(),
+                    "tipo": tipo,
+                },
+            )
+        except Exception:
+            pass
+    return {
+        "ok": True,
+        "id_temporal": id_temporal,
+        "estado": "pendiente",
+        "descripcion": str(descripcion).strip(),
+        "unidad": str(unidad).strip(),
+        "tipo": tipo,
+        "mensaje": "Insumo nuevo creado en la cola pendiente. Requiere clave oficial o alta en catálogo para promoverse.",
+    }
+
+
+_TIPO_DELTA_POR_CAMPO = {
+    "cantidad": "cambio_cantidad",
+    "rendimiento": "cambio_rendimiento",
+    "factor_desperdicio": "cambio_desperdicio",
+    "clave": "cambio_clave",
+    "id_temporal": "cambio_clave",
+    "unidad": "cambio_unidad",
+    "unidad_tiempo": "cambio_unidad",
+    "tipo": "cambio_tipo",
+    "modo_cantidad": "cambio_tipo",
+}
+
+
+def guardar_componentes_editados(
+    borrador_codigo: str,
+    componentes: list[dict[str, Any]],
+    actor: str = "USUARIO",
+) -> dict[str, Any]:
+    """Reemplaza la lista de componentes de un borrador tras edición manual.
+
+    Sirve para que el ingeniero edite la matriz de un borrador presentado por
+    Apu (cantidades, claves, descripciones, etc.) y quede validado con el
+    contrato Pydantic y con historial de correcciones."""
+    if not componentes:
+        raise ValueError("El borrador debe conservar al menos un componente")
+    datos = repo.obtener_borrador_por_codigo(borrador_codigo)
+    if not datos:
+        raise ValueError(f"Borrador no encontrado: {borrador_codigo}")
+    estado = datos.get("estado")
+    if estado in ("aprobado", "promovido", "rechazado"):
+        raise ValueError(
+            f"El borrador está en estado '{estado}'; no se puede editar. "
+            "Edita solo borradores en borrador_ia o en_revision."
+        )
+    payload = json.loads(datos["payload_json"])
+    anteriores = payload.get("componentes", []) or []
+    nuevos = [_normalizar_componente_manual(c, i) for i, c in enumerate(componentes, start=1)]
+    for i, comp in enumerate(nuevos, start=1):
+        if not comp["descripcion"] or not comp["unidad"]:
+            raise ValueError(f"Componente {i}: descripción y unidad son obligatorias")
+        if not comp["clave"] and not comp["id_temporal"]:
+            raise ValueError(
+                f"Componente {i} ('{comp['descripcion'][:40]}'): requiere clave normalizada, "
+                "id_temporal pendiente o eliminar la línea"
+            )
+    payload["componentes"] = nuevos
+    validado = BorradorAPU(**payload)
+    payload = validado.model_dump()
+    payload["borrador_codigo"] = borrador_codigo
+    repo.actualizar_payload_borrador(borrador_codigo, payload)
+
+    # Registro estructurado de qué cambió
+    max_len = max(len(anteriores), len(nuevos))
+    for i in range(max_len):
+        old = anteriores[i] if i < len(anteriores) else None
+        new = nuevos[i] if i < len(nuevos) else None
+        if old is None and new is not None:
+            try:
+                repo.registrar_correccion(
+                    borrador_id=datos["id"],
+                    campo_o_componente=f"{new.get('clave') or new.get('id_temporal') or 'nuevo'}.componente",
+                    tipo_delta="nuevo_componente",
+                    valor_ia_json=None,
+                    valor_humano_json=json.dumps(new, ensure_ascii=False),
+                    comentario="Componente agregado en edición manual",
+                    revisado_por=actor,
+                )
+            except Exception:
+                pass
+            continue
+        if old is not None and new is None:
+            try:
+                repo.registrar_correccion(
+                    borrador_id=datos["id"],
+                    campo_o_componente=f"{old.get('clave') or old.get('id_temporal') or 'componente'}.eliminado",
+                    tipo_delta="rechazo_componente",
+                    valor_ia_json=json.dumps(old, ensure_ascii=False),
+                    valor_humano_json=None,
+                    comentario="Componente eliminado en edición manual",
+                    revisado_por=actor,
+                )
+            except Exception:
+                pass
+            continue
+        if old is None or new is None:
+            continue
+        ident = new.get("clave") or new.get("id_temporal") or old.get("clave") or f"idx_{i}"
+        for campo in (
+            "tipo", "clave", "id_temporal", "descripcion", "unidad", "unidad_tiempo",
+            "modo_cantidad", "cantidad", "rendimiento", "factor_desperdicio",
+            "es_porcentual", "es_estimado", "requiere_revision", "confianza", "nota",
+        ):
+            if old.get(campo) != new.get(campo):
+                try:
+                    repo.registrar_correccion(
+                        borrador_id=datos["id"],
+                        campo_o_componente=f"{ident}.{campo}",
+                        tipo_delta=_TIPO_DELTA_POR_CAMPO.get(campo, "otro"),
+                        valor_ia_json=json.dumps(old.get(campo), ensure_ascii=False),
+                        valor_humano_json=json.dumps(new.get(campo), ensure_ascii=False),
+                        comentario="Edición manual de la matriz",
+                        revisado_por=actor,
+                    )
+                except Exception:
+                    pass
+
+    if estado == "borrador_ia":
+        repo.actualizar_estado_borrador(borrador_codigo, "en_revision", revisado_por=actor)
+    try:
+        repo.registrar_evento(
+            evento="revision",
+            actor=actor,
+            borrador_id=datos["id"],
+            borrador_codigo=borrador_codigo,
+            sesion_id="streamlit",
+            detalle={"edicion_manual": True, "componentes": len(nuevos)},
+        )
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "borrador_codigo": borrador_codigo,
+        "componentes": len(nuevos),
+        "payload": payload,
+    }
+
+
 def agregar_componentes_manuales(
     borrador_codigo: str,
     componentes: list[dict[str, Any]],

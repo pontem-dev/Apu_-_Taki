@@ -783,6 +783,51 @@ class LabTestCase(unittest.TestCase):
             correcciones = repo.listar_correcciones(draft2["id"])
             self.assertTrue(any(c["tipo_delta"] == "nuevo_componente" for c in correcciones))
 
+            # Edición manual de la matriz presentada por Apu
+            payload_edit = json.loads(draft2["payload_json"])
+            comps_edit = payload_edit["componentes"]
+            comps_edit[0]["cantidad"] = 0.35
+            comps_edit[0]["nota"] = "Cantidad ajustada por el ingeniero"
+            res_edit = apu_manual.guardar_componentes_editados(codigo, comps_edit, actor="USUARIO")
+            self.assertTrue(res_edit["ok"])
+            draft3 = repo.obtener_borrador_por_codigo(codigo)
+            self.assertEqual(json.loads(draft3["payload_json"])["componentes"][0]["cantidad"], 0.35)
+            diffs = repo.listar_correcciones(draft3["id"])
+            self.assertTrue(any("cantidad" in str(d["campo_o_componente"]) for d in diffs))
+
+            # Si no existe insumo: crear pendiente y asignarlo al componente
+            nuevo = apu_manual.crear_insumo_faltante(
+                "Insumo inexistente de prueba",
+                "pza",
+                "material",
+                borrador_id=draft3["id"],
+                sesion_id=draft3["sesion_id"],
+            )
+            self.assertTrue(nuevo["id_temporal"].startswith("tmp-"))
+            pendientes = repo.listar_insumos_pendientes(borrador_id=draft3["id"], estado=None)
+            self.assertTrue(any(p["id_temporal"] == nuevo["id_temporal"] for p in pendientes))
+            comps_nuevo = json.loads(draft3["payload_json"])["componentes"]
+            comps_nuevo.append(
+                {
+                    "tipo": "material",
+                    "clave": None,
+                    "id_temporal": nuevo["id_temporal"],
+                    "descripcion": "Insumo inexistente de prueba",
+                    "unidad": "pza",
+                    "modo_cantidad": "cantidad",
+                    "cantidad": 1.0,
+                    "factor_desperdicio": 0.0,
+                    "confianza": 0.7,
+                    "requiere_revision": True,
+                    "es_estimado": True,
+                }
+            )
+            apu_manual.guardar_componentes_editados(codigo, comps_nuevo, actor="USUARIO")
+            draft4 = repo.obtener_borrador_por_codigo(codigo)
+            ultimo = json.loads(draft4["payload_json"])["componentes"][-1]
+            self.assertEqual(ultimo["id_temporal"], nuevo["id_temporal"])
+            self.assertIsNone(ultimo["clave"])
+
             with self.assertRaises(ValueError):
                 apu_manual.crear_borrador_manual(
                     "Sin clave",

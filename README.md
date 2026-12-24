@@ -403,6 +403,7 @@ python -m streamlit run apps\laboratorio_app.py
 ```
 
 - **Apu (foco principal)**: generar borradores desde lenguaje natural, revisar matriz de componentes, supuestos/alertas, insumos pendientes (`/resolver`), validación de guardrails, aprobar/rechazar, bitácora/diff, exportar/importar Excel y promoción controlada con confirmación explícita. Incluye pestaña de consulta de catálogo sin precios y **Captura manual**: escribes insumos en texto libre (`0.5 m3 concreto f'c=250`), el sistema los normaliza contra insumos/cuadrillas/equipos/APUs/AUX y puedes crear un borrador manual o agregarlos a un borrador existente.
+- **Flujo de revisión asistida en Apu**: Apu intenta y presenta el borrador; en «Editar y normalizar» ves las fallas detectadas, puedes editar la matriz directamente, pedir a Apu que normalice un componente contra el catálogo y, si no existe el insumo, crearlo en la cola pendiente (`id_temporal`) y asignarlo al componente.
 - **Tako**: cuantificación de takeoffs desde el prompt del especialista.
 - **Lain**: módulo DXF registrado (`docs/prompt_lain.md`); interfaz de generación en preparación.
 

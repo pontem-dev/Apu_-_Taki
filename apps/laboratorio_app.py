@@ -128,6 +128,86 @@ def _payload_a_df(payload: dict[str, Any]) -> pd.DataFrame:
     return pd.DataFrame(filas)
 
 
+def _df_edicion_componentes(payload: dict[str, Any]) -> pd.DataFrame:
+    filas = []
+    for i, c in enumerate(payload.get("componentes", []) or [], start=1):
+        filas.append(
+            {
+                "#": i,
+                "tipo": c.get("tipo") or "material",
+                "clave": c.get("clave") or "",
+                "id_temporal": c.get("id_temporal") or "",
+                "descripcion": c.get("descripcion") or "",
+                "unidad": c.get("unidad") or "",
+                "unidad_tiempo": c.get("unidad_tiempo") or "",
+                "modo_cantidad": c.get("modo_cantidad") or "cantidad",
+                "cantidad": c.get("cantidad"),
+                "rendimiento": c.get("rendimiento"),
+                "factor_desperdicio": float(c.get("factor_desperdicio") or 0.0),
+                "es_porcentual": bool(c.get("es_porcentual")),
+                "es_estimado": bool(c.get("es_estimado")),
+                "requiere_revision": bool(c.get("requiere_revision")),
+                "confianza": float(c.get("confianza") or 0.0),
+                "fuente_componente": c.get("fuente_componente") or "",
+                "nota": c.get("nota") or "",
+            }
+        )
+    return pd.DataFrame(filas)
+
+
+def _valor_limpio(valor: Any) -> Any:
+    if valor is None:
+        return None
+    try:
+        if pd.isna(valor):
+            return None
+    except Exception:
+        pass
+    return valor
+
+
+def _df_a_componentes(df: pd.DataFrame) -> list[dict[str, Any]]:
+    componentes: list[dict[str, Any]] = []
+    for _, row in df.iterrows():
+        def _txt(campo: str) -> Optional[str]:
+            v = _valor_limpio(row.get(campo))
+            if v is None:
+                return None
+            s = str(v).strip()
+            return s or None
+
+        def _num(campo: str) -> Optional[float]:
+            v = _valor_limpio(row.get(campo))
+            if v is None or v == "":
+                return None
+            return float(v)
+
+        def _bool(campo: str) -> bool:
+            v = _valor_limpio(row.get(campo))
+            return bool(v) if v is not None else False
+
+        componente = {
+            "tipo": _txt("tipo") or "material",
+            "clave": _txt("clave"),
+            "id_temporal": _txt("id_temporal"),
+            "descripcion": _txt("descripcion") or "",
+            "unidad": _txt("unidad") or "",
+            "unidad_tiempo": _txt("unidad_tiempo"),
+            "modo_cantidad": _txt("modo_cantidad") or "cantidad",
+            "cantidad": _num("cantidad"),
+            "rendimiento": _num("rendimiento"),
+            "factor_desperdicio": _num("factor_desperdicio") or 0.0,
+            "es_porcentual": _bool("es_porcentual"),
+            "es_estimado": _bool("es_estimado"),
+            "requiere_revision": _bool("requiere_revision"),
+            "confianza": _num("confianza") if _num("confianza") is not None else 0.0,
+            "fuente_componente": _txt("fuente_componente"),
+            "nota": _txt("nota"),
+        }
+        componentes.append(componente)
+    return componentes
+
+
 def _estado_badge(estado: str) -> str:
     return {
         "borrador_ia": "Borrador IA",
@@ -584,8 +664,15 @@ def render_apu() -> None:
             m4.metric("Supuestos", len(supuestos))
             m5.metric("APU análogo", datos.get("base_similar_id") or "—")
 
-        sub_matriz, sub_rev, sub_pend, sub_hist, sub_exp = st.tabs(
-            ["Matriz de componentes", "Revisión y validación", "Insumos pendientes", "Bitácora / Diff", "Excel y promoción"]
+        sub_matriz, sub_edit, sub_rev, sub_pend, sub_hist, sub_exp = st.tabs(
+            [
+                "Matriz de componentes",
+                "Editar y normalizar",
+                "Revisión y validación",
+                "Insumos pendientes",
+                "Bitácora / Diff",
+                "Excel y promoción",
+            ]
         )
 
         with sub_matriz:
@@ -596,7 +683,232 @@ def render_apu() -> None:
                 hide_index=True,
                 alt=f"Matriz de componentes del borrador {codigo}",
             )
-            st.caption("Las ediciones de cantidades/notas se realizan vía Excel revisado en la pestaña «Excel y promoción».")
+            st.caption(
+                "Para corregir la matriz usa la pestaña «Editar y normalizar» (o Excel revisado)."
+            )
+
+        with sub_edit:
+            st.markdown("##### 1. Fallas detectadas en la propuesta de Apu")
+            fallas: list[str] = []
+            for i, c in enumerate(payload.get("componentes", []) or [], start=1):
+                clave = c.get("clave")
+                temp = c.get("id_temporal")
+                desc = str(c.get("descripcion") or "")[:70]
+                if temp:
+                    fallas.append(f"#{i} {desc}: insumo temporal pendiente `{temp}` sin clave oficial")
+                elif not clave:
+                    fallas.append(f"#{i} {desc}: sin clave normalizada")
+                elif c.get("requiere_revision"):
+                    fallas.append(f"#{i} {desc}: marcado requiere_revision")
+                elif c.get("es_estimado"):
+                    fallas.append(f"#{i} {desc}: marcado como estimado")
+            if fallas:
+                for f in fallas:
+                    st.warning(f)
+            else:
+                st.success(
+                    "Apu no reportó componentes sin clave, temporales, estimados ni marcados para revisión."
+                )
+
+            st.markdown("##### 2. Edición manual de la matriz")
+            st.caption(
+                "Corrige descripciones, claves, cantidades/rendimientos, desperdicio o confianza. "
+                "Al guardar, Apu valida el contrato y registra el diff IA vs humano."
+            )
+            df_edit = _df_edicion_componentes(payload)
+            editado = st.data_editor(
+                df_edit,
+                num_rows="fixed",
+                width="stretch",
+                hide_index=True,
+                disabled=["#"],
+                key=f"editor_matriz_{codigo}",
+            )
+            if st.button(
+                "Guardar cambios de la matriz",
+                icon=":material/save:",
+                key=f"btn_guardar_matriz_{codigo}",
+            ):
+                try:
+                    comps_editados = _df_a_componentes(editado)
+                    res = apu_manual.guardar_componentes_editados(
+                        codigo, comps_editados, actor="USUARIO"
+                    )
+                    st.success(
+                        f"Matriz guardada: {res['componentes']} componentes validados y diff registrado."
+                    )
+                    refrescar_datos()
+                except Exception as exc:
+                    st.error(f"No se pudo guardar la matriz: {exc}")
+
+            st.divider()
+            st.markdown("##### 3. Normalizador asistido de un componente")
+            st.caption(
+                "Elige un componente, busca coincidencias en catálogo y aplica la que corresponda. "
+                "Si el insumo no existe, créalo en el paso 4."
+            )
+            comps_actual = payload.get("componentes", []) or []
+            if comps_actual:
+                opciones_comp = [
+                    f"#{i} · {c.get('tipo')} · {c.get('clave') or c.get('id_temporal') or 'SIN CLAVE'} · "
+                    f"{str(c.get('descripcion') or '')[:60]}"
+                    for i, c in enumerate(comps_actual, start=1)
+                ]
+                with st.form("form_normalizar_componente", border=True):
+                    sel_comp_label = st.selectbox(
+                        "Componente a normalizar",
+                        opciones_comp,
+                        key=f"norm_comp_label_{codigo}",
+                    )
+                    idx_sel = opciones_comp.index(sel_comp_label) if sel_comp_label in opciones_comp else 0
+                    comp_sel = comps_actual[idx_sel]
+                    texto_norm = st.text_input(
+                        "Texto a buscar en catálogo",
+                        value=str(comp_sel.get("descripcion") or ""),
+                        key=f"norm_texto_{codigo}_{idx_sel}",
+                    )
+                    tipo_norm = st.selectbox(
+                        "Filtrar tipo (opcional)",
+                        ["Todos", "material", "mano_obra", "equipo", "herramienta", "auxiliar"],
+                        key=f"norm_tipo_{codigo}_{idx_sel}",
+                    )
+                    btn_buscar_norm = st.form_submit_button(
+                        "Buscar coincidencias", icon=":material/search:"
+                    )
+                if btn_buscar_norm:
+                    cands = apu_manual.normalizar_insumo_manual(
+                        texto_norm,
+                        None if tipo_norm == "Todos" else tipo_norm,
+                        limite=10,
+                    )
+                    st.session_state["apu_norm_result"] = {
+                        "codigo": codigo,
+                        "index": idx_sel,
+                        "candidatos": cands,
+                        "texto": texto_norm,
+                    }
+                norm_res = st.session_state.get("apu_norm_result")
+                if norm_res and norm_res.get("codigo") == codigo:
+                    cands = norm_res.get("candidatos") or []
+                    if cands:
+                        opciones_cand = [
+                            f"{c.get('clave')} · {c.get('tipo')} · {c.get('unidad')} · "
+                            f"{str(c.get('descripcion') or '')[:95]} (match {float(c.get('coincidencia') or 0):.2f})"
+                            for c in cands
+                        ]
+                        sel_cand = st.selectbox(
+                            "Coincidencia encontrada", opciones_cand, key=f"norm_cand_{codigo}"
+                        )
+                        cand = cands[opciones_cand.index(sel_cand)]
+                        if st.button(
+                            "Aplicar coincidencia al componente",
+                            icon=":material/check:",
+                            key=f"norm_aplicar_{codigo}",
+                        ):
+                            try:
+                                comps = [dict(c) for c in comps_actual]
+                                idx_a = int(norm_res["index"])
+                                target = dict(comps[idx_a])
+                                target["clave"] = cand.get("clave")
+                                target["id_temporal"] = None
+                                target["tipo"] = cand.get("tipo") or target.get("tipo")
+                                target["descripcion"] = cand.get("descripcion") or target.get("descripcion")
+                                target["unidad"] = cand.get("unidad") or target.get("unidad")
+                                target["fuente_componente"] = cand.get("fuente") or "normalizacion_manual"
+                                target["nota"] = f"Normalizado manualmente a {cand.get('clave')}"
+                                comps[idx_a] = target
+                                apu_manual.guardar_componentes_editados(codigo, comps, actor="USUARIO")
+                                st.success(
+                                    f"Componente #{idx_a + 1} normalizado a {cand.get('clave')}."
+                                )
+                                st.session_state.pop("apu_norm_result", None)
+                                refrescar_datos()
+                            except Exception as exc:
+                                st.error(f"No se pudo aplicar la coincidencia: {exc}")
+                    else:
+                        st.warning(
+                            "No hay coincidencias en catálogo para ese texto. "
+                            "Puedes crear el insumo nuevo en el paso 4."
+                        )
+
+                st.markdown("##### 4. ¿No existe el insumo? Créalo")
+                st.caption(
+                    "Crea el insumo en la cola pendiente con un id_temporal y asígnalo al componente. "
+                    "No se inventan claves ni se toca producción; quedará listo para clave oficial/alta en catálogo."
+                )
+                opciones_p = [
+                    f"#{i} · {str(c.get('descripcion') or '')[:70]}"
+                    for i, c in enumerate(comps_actual, start=1)
+                ]
+                with st.form("form_crear_insumo_faltante", border=True):
+                    sel_p_label = st.selectbox(
+                        "Componente que usará el insumo nuevo",
+                        opciones_p,
+                        key=f"nuevo_comp_label_{codigo}",
+                    )
+                    idx_p = opciones_p.index(sel_p_label) if sel_p_label in opciones_p else 0
+                    comp_p = comps_actual[idx_p]
+                    n1, n2, n3 = st.columns([2.5, 1, 1.2])
+                    desc_nuevo = n1.text_input(
+                        "Descripción del insumo nuevo",
+                        value=str(comp_p.get("descripcion") or ""),
+                        key=f"nuevo_desc_{codigo}_{idx_p}",
+                    )
+                    unidad_nuevo = n2.text_input(
+                        "Unidad",
+                        value=str(comp_p.get("unidad") or ""),
+                        key=f"nuevo_unidad_{codigo}_{idx_p}",
+                    )
+                    tipos_validos = ["material", "mano_obra", "equipo", "herramienta", "auxiliar"]
+                    tipo_actual = str(comp_p.get("tipo") or "material")
+                    tipo_nuevo = n3.selectbox(
+                        "Tipo",
+                        tipos_validos,
+                        index=tipos_validos.index(tipo_actual) if tipo_actual in tipos_validos else 0,
+                        key=f"nuevo_tipo_{codigo}_{idx_p}",
+                    )
+                    just_nuevo = st.text_input(
+                        "Justificación",
+                        value="No existe insumo equivalente en catálogo",
+                        key=f"nuevo_just_{codigo}_{idx_p}",
+                    )
+                    btn_crear_nuevo = st.form_submit_button(
+                        "Crear insumo y asignarlo al componente",
+                        icon=":material/add_circle:",
+                    )
+                if btn_crear_nuevo:
+                    try:
+                        nuevo = apu_manual.crear_insumo_faltante(
+                            descripcion=desc_nuevo,
+                            unidad=unidad_nuevo,
+                            tipo=tipo_nuevo,
+                            borrador_id=datos.get("id"),
+                            sesion_id=datos.get("sesion_id"),
+                            justificacion=just_nuevo,
+                            actor="USUARIO",
+                        )
+                        comps = [dict(c) for c in comps_actual]
+                        target = dict(comps[idx_p])
+                        target["clave"] = None
+                        target["id_temporal"] = nuevo["id_temporal"]
+                        target["tipo"] = tipo_nuevo
+                        target["descripcion"] = desc_nuevo.strip()
+                        target["unidad"] = unidad_nuevo.strip()
+                        target["es_estimado"] = True
+                        target["requiere_revision"] = True
+                        target["nota"] = (
+                            f"Insumo nuevo pendiente {nuevo['id_temporal']}: {just_nuevo}"
+                        )
+                        comps[idx_p] = target
+                        apu_manual.guardar_componentes_editados(codigo, comps, actor="USUARIO")
+                        st.success(
+                            f"Insumo nuevo `{nuevo['id_temporal']}` creado y asignado al componente #{idx_p + 1}."
+                        )
+                        refrescar_datos()
+                    except Exception as exc:
+                        st.error(f"No se pudo crear el insumo nuevo: {exc}")
+            else:
+                st.caption("El borrador no tiene componentes que normalizar.")
 
         with sub_rev:
             st.markdown("##### Supuestos")
